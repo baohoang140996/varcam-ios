@@ -73,7 +73,12 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard !started else {
-            camera.start()
+            // Quay lại từ nền: dựng lại bộ mã hoá và máy chủ cho chắc (iOS đã ngắt cả hai khi app chạy nền)
+            if !permissionDenied {
+                encoder.invalidate()
+                camera.start()
+                server.start(name: settings.name)
+            }
             return
         }
         started = true
@@ -81,6 +86,12 @@ final class AppModel: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.thermal = ProcessInfo.processInfo.thermalState
+        }
+        // Camera bị ngắt (cuộc gọi, lỗi phần cứng…) → tự chạy lại
+        for name in [Notification.Name.AVCaptureSessionRuntimeError, .AVCaptureSessionInterruptionEnded] {
+            NotificationCenter.default.addObserver(forName: name, object: camera.session, queue: .main) { [weak self] _ in
+                self?.camera.start()
+            }
         }
         requestAccess { [weak self] ok in
             guard let self else { return }
@@ -95,8 +106,11 @@ final class AppModel: ObservableObject {
         tick()
     }
 
+    /// App chạy nền: dừng camera, bộ mã hoá và máy chủ (tablet sẽ tự kết nối lại khi app mở lại).
     func pause() {
         camera.stop()
+        encoder.invalidate()
+        server.stop()
     }
 
     private func requestAccess(_ done: @escaping (Bool) -> Void) {

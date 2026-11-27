@@ -51,14 +51,17 @@ struct ContentView: View {
             .padding(.vertical, 12)
 
             if showSettings {
+                // Chạm ra ngoài bảng để đóng
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showSettings = false } }
                 HStack {
                     Spacer()
-                    SettingsPanel()
-                        .frame(width: 340)
+                    SettingsPanel(onClose: { withAnimation(.easeOut(duration: 0.2)) { showSettings = false } })
+                        .frame(width: 360)
                         .transition(.move(edge: .trailing))
                 }
-                .padding(.top, 64)
-                .padding([.trailing, .bottom], 12)
+                .padding([.top, .trailing, .bottom], 12)
             }
 
             if model.dimmed { dimOverlay }
@@ -269,9 +272,29 @@ struct GridOverlay: View {
 
 struct SettingsPanel: View {
     @EnvironmentObject var model: AppModel
+    var onClose: () -> Void = {}
     @State private var name = ""
 
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("CÀI ĐẶT")
+                    .font(.system(size: 13, weight: .bold)).tracking(1.5)
+                    .foregroundColor(.varMuted)
+                Spacer()
+                Button(action: onClose) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark")
+                        Text("Xong")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.varGoldDark)
+                    .padding(.horizontal, 16).frame(height: 38)
+                    .background(Capsule().fill(Color.varGold))
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            Divider().background(Color.varStroke)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 section("TÊN HIỆN TRÊN TABLET") {
@@ -339,6 +362,7 @@ struct SettingsPanel: View {
                 }
             }
             .padding(16)
+        }
         }
         .background(RoundedRectangle(cornerRadius: 18).fill(Color.varSurface.opacity(0.96)))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.varStroke, lineWidth: 1))

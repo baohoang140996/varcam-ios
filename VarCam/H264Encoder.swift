@@ -93,11 +93,21 @@ final class H264Encoder {
         lock.unlock()
         guard let s else { return }
         let props: CFDictionary? = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
-        VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
-                                        frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, buffer in
-            guard status == noErr, let buffer, let self else { return }
+        let st = VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
+                                                 frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, buffer in
+            guard let self else { return }
+            if status == kVTInvalidSessionErr { self.markBroken() }
+            guard status == noErr, let buffer else { return }
             self.handle(buffer)
         }
+        // iOS huỷ bộ mã hoá khi app chạy nền → dựng lại ở khung kế tiếp
+        if st != noErr { markBroken() }
+    }
+
+    private func markBroken() {
+        lock.lock()
+        needsRebuild = true
+        lock.unlock()
     }
 
     private func makeSession(width: Int, height: Int) -> VTCompressionSession? {
