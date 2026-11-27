@@ -14,6 +14,8 @@ camera Imou: ghi bộ đệm 7 phút, đồng bộ với các camera khác khi c
 | Nét / sáng | Chạm vào vạch sân để lấy nét, rồi **Khoá nét & sáng** cho cả trận |
 | Giờ trên hình | `HH:mm:ss` 24 giờ, góc trên bên phải, chèn thẳng vào hình như camera Imou (có trong VAR và live); tắt trong ⚙ |
 | Zoom | Chụm 2 ngón trên màn hình iPhone |
+| Điều khiển từ tablet | Cổng 8555 (HTTP JSON, mã PIN 4 số hiện trên iPhone): zoom, ống kính, chạm lấy nét, khoá nét & sáng, ánh sáng sân, xoay, độ phân giải, fps, bitrate, tiếng, dòng giờ, tắt màn hình |
+| Chống nháy đèn | ⚙ → Ánh sáng sân: Đèn sân (màn trập 1/100 s, mặc định) / Ngoài trời (1/500 s) / Tự động |
 | Tiếng | Mic iPhone, AAC 48 kHz (tablet dùng cho phát live) |
 | Tự tìm | Quảng bá Bonjour `_varcam._tcp`, tablet bấm **Tìm iPhone** là thấy |
 | Mạng | Wi-Fi chung, hoặc **Điểm truy cập cá nhân** của iPhone khi sân không có Wi-Fi |
