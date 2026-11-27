@@ -17,6 +17,9 @@ final class H264Encoder {
     /// SPS, PPS, rộng, cao — gọi mỗi khi bộ tham số đổi.
     var onFormat: ((RTSPServer.Video) -> Void)?
 
+    /// Khoảng cách khung khoá (giây).
+    static let keyInterval: Double = 0.5
+
     private let lock = NSLock()
     private var session: VTCompressionSession?
     private var width = 0
@@ -28,7 +31,8 @@ final class H264Encoder {
     private var lastPps: [UInt8] = []
     private var frameCount = 0
     /// Thời điểm khung khoá gần nhất đã yêu cầu. VideoToolbox trên iPhone không chắc tôn trọng
-    /// MaxKeyFrameIntervalDuration nên app tự ép khung khoá mỗi 1 giây.
+    /// MaxKeyFrameIntervalDuration nên app tự ép khung khoá mỗi 0,5 giây
+    /// (ngắn → tablet tua từng khung khi check VAR nhanh gấp đôi: ít khung phải giải mã lại).
     private var lastKeyPts: CMTime = .invalid
     private var forceKey = false
 
@@ -84,7 +88,7 @@ final class H264Encoder {
         }
         let s = session
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-        var key = forceKey || !lastKeyPts.isValid || CMTimeGetSeconds(CMTimeSubtract(pts, lastKeyPts)) >= 1.0
+        var key = forceKey || !lastKeyPts.isValid || CMTimeGetSeconds(CMTimeSubtract(pts, lastKeyPts)) >= H264Encoder.keyInterval - 0.004
         if CMTimeCompare(pts, lastKeyPts) < 0 { key = true }
         if key {
             lastKeyPts = pts
@@ -121,8 +125,8 @@ final class H264Encoder {
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps))
-        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 1.0))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(1, Int(Double(fps) * H264Encoder.keyInterval))))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: H264Encoder.keyInterval))
         applyRate(s)
         VTCompressionSessionPrepareToEncodeFrames(s)
         return s
