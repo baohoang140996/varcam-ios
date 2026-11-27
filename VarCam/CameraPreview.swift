@@ -17,12 +17,7 @@ struct CameraPreview: UIViewRepresentable {
         c.view = v
         v.addGestureRecognizer(UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:))))
         v.addGestureRecognizer(UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:))))
-        v.onOrientation = { [weak v] o in
-            if let conn = v?.previewLayer.connection, conn.isVideoOrientationSupported {
-                conn.videoOrientation = o
-            }
-            c.model.camera.setOrientation(o)
-        }
+        v.onOrientation = { o in c.model.camera.setOrientation(o) }
         return v
     }
 
@@ -68,6 +63,11 @@ final class PreviewView: UIView {
         focusRing.alpha = 0
         focusRing.isUserInteractionEnabled = false
         addSubview(focusRing)
+        // Kết nối của khung xem trước chỉ có khi camera đã chạy → đặt lại hướng lúc đó
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionDidStartRunning, object: nil, queue: .main) { [weak self] _ in
+            self?.setNeedsLayout()
+            self?.layoutIfNeeded()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -81,6 +81,10 @@ final class PreviewView: UIView {
         case .portrait: o = .portrait
         case .portraitUpsideDown: o = .portraitUpsideDown
         default: o = .landscapeRight
+        }
+        // Luôn kiểm tra lại (kết nối có thể mới xuất hiện sau khi camera chạy)
+        if let conn = previewLayer.connection, conn.isVideoOrientationSupported, conn.videoOrientation != o {
+            conn.videoOrientation = o
         }
         if o != lastOrientation {
             lastOrientation = o
