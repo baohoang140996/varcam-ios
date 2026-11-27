@@ -36,6 +36,10 @@ final class AppModel: ObservableObject {
         settings = StreamSettings.load()
         lenses = CameraEngine.availableLenses()
         if !lenses.contains(settings.lens) { settings.lens = .wide }
+        // Tên mặc định riêng cho từng máy, để 2 iPhone cùng mở VAR Cam không trùng tên trên tablet
+        if settings.name == "VAR Cam iPhone", let id = UIDevice.current.identifierForVendor?.uuidString {
+            settings.name = "VAR Cam " + String(id.prefix(4))
+        }
 
         let enc = encoder
         let aac = aac

@@ -283,6 +283,12 @@ struct SettingsPanel: View {
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.varSurface2))
                     .foregroundColor(.varText)
+                    // Đặt nhanh khi dùng 2 iPhone (tên phải khác nhau để tablet phân biệt)
+                    segmented(["iPhone chính", "iPhone phụ"], selected: model.settings.name, label: { $0 }) { n in
+                        name = n
+                        model.update { $0.name = n }
+                    }
+                    hint("Dùng 2 iPhone: chọn \"iPhone chính\" cho máy quay chính, \"iPhone phụ\" cho máy còn lại.")
                 }
 
                 if model.lenses.count > 1 {
