@@ -12,6 +12,7 @@ camera Imou: ghi bộ đệm 7 phút, đồng bộ với các camera khác khi c
 | Ống kính | 0.5× (góc rộng) / 1× / Tele, nếu iPhone có các ống kính đó |
 | Chống nhoè bóng | Giới hạn màn trập 1/500 s, ISO tự bù sáng |
 | Nét / sáng | Chạm vào vạch sân để lấy nét, rồi **Khoá nét & sáng** cho cả trận |
+| Giờ trên hình | `HH:mm:ss` 24 giờ, góc trên bên phải, chèn thẳng vào hình như camera Imou (có trong VAR và live); tắt trong ⚙ |
 | Zoom | Chụm 2 ngón trên màn hình iPhone |
 | Tiếng | Mic iPhone, AAC 48 kHz (tablet dùng cho phát live) |
 | Tự tìm | Quảng bá Bonjour `_varcam._tcp`, tablet bấm **Tìm iPhone** là thấy |
@@ -74,6 +75,6 @@ trực tiếp lẫn khi check VAR. Camera chính quyết định bước tua t�
   định dạng gói của `RTSPServer.swift`. App tablet trên emulator nhận được hình 1280×720 ở 60 khung/giây (120/120
   khung mỗi đoạn 2 s) và tiếng AAC 48 kHz. Bố cục 3 camera đúng, iPhone làm camera chính; check VAR với cả 3
   camera đồng bộ chạy được. ffmpeg cũng đọc luồng không lỗi.
-- **Chưa kiểm tra:** mã Swift chưa được biên dịch ở đây (máy này là Windows). Lần dựng đầu trên GitHub Actions
-  sẽ báo lỗi biên dịch nếu có. Chưa chạy trên iPhone thật, chưa thử tìm iPhone bằng Bonjour (emulator không hỗ trợ
-  mDNS), và chưa đo nhiệt độ hay độ trễ thực tế.
+- **Đã chạy trên iPhone thật (27/11/2026):** dựng IPA trên GitHub Actions, cài bằng Sideloadly. Tablet tìm thấy iPhone
+  bằng Bonjour, nhận hình, và giờ chèn trong hình hiện đúng.
+- **Chưa đo:** nhiệt độ máy khi chạy lâu, độ trễ thực tế.
