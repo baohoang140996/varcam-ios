@@ -57,6 +57,10 @@ struct StreamSettings: Codable, Equatable {
     var clock: Bool? = nil
 
     var showClock: Bool { clock ?? true }
+    /// Xoay hình 180° (để trống = không xoay).
+    var rotate180: Bool? = nil
+
+    var rotated: Bool { rotate180 ?? false }
 
     private static let key = "streamSettings"
 

@@ -2,7 +2,7 @@ import CoreVideo
 import UIKit
 
 /// Chèn giờ thực "HH:mm:ss" (24 giờ) vào góc trên bên phải của khung hình, giống dòng giờ
-/// của camera Imou: chữ trắng viền đen, không nền. Vẽ thẳng vào ảnh NV12 trước khi mã hoá,
+/// của camera Imou: chữ trắng, không viền, không nền. Vẽ thẳng vào ảnh NV12 trước khi mã hoá,
 /// nên giờ có trong hình gửi sang tablet, trong bộ đệm VAR và luồng live.
 /// Gọi trên hàng đợi hình của camera.
 final class TimestampOverlay {
@@ -80,16 +80,10 @@ final class TimestampOverlay {
     private func render(_ text: String, frameHeight: Int) {
         let fontSize = max(14, CGFloat(frameHeight) / 22)
         let font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
-        let shadow = NSShadow()
-        shadow.shadowColor = UIColor.black.withAlphaComponent(0.8)
-        shadow.shadowOffset = CGSize(width: 0, height: max(1, fontSize / 22))
-        shadow.shadowBlurRadius = max(1, fontSize / 14)
+        // Chỉ chữ trắng, không viền / không bóng
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: UIColor.white,
-            .strokeColor: UIColor.black,
-            .strokeWidth: -4.0,
-            .shadow: shadow,
         ]
         let size = (text as NSString).size(withAttributes: attrs)
         let pad = Int(ceil(fontSize / 8))

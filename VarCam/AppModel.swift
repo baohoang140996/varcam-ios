@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
         let enc = encoder
         let aac = aac
         let srv = server
+        camera.setFlipped(settings.rotated)
         let proc = frames
         proc.showClock = settings.showClock
         // Chèn giờ → hiện lên màn hình iPhone → mã hoá gửi tablet (cùng 1 khung)
@@ -142,6 +143,7 @@ final class AppModel: ObservableObject {
         s.save()
         if s.name != old.name { server.rename(s.name) }
         frames.showClock = s.showClock
+        if s.rotated != old.rotated { camera.setFlipped(s.rotated) }
         if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio {
             applyAll()
         } else {
@@ -170,6 +172,10 @@ final class AppModel: ObservableObject {
 
     func attachPreview(_ layer: AVSampleBufferDisplayLayer) {
         frames.setPreview(layer)
+    }
+
+    func toggleRotate() {
+        update { $0.rotate180 = !$0.rotated }
     }
 
     func toggleLock() {

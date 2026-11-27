@@ -34,7 +34,7 @@ struct CameraPreview: UIViewRepresentable {
         @objc func tap(_ g: UITapGestureRecognizer) {
             guard let v = view else { return }
             let p = g.location(in: v)
-            guard let dp = v.devicePoint(for: p) else { return }
+            guard let dp = v.devicePoint(for: p, flipped: model.settings.rotated) else { return }
             model.focus(at: dp)
             v.showFocus(at: p)
         }
@@ -87,7 +87,7 @@ final class PreviewView: UIView {
     }
 
     /// Điểm chạm trên màn hình → toạ độ camera (0…1, theo chiều cảm biến) để lấy nét.
-    func devicePoint(for p: CGPoint) -> CGPoint? {
+    func devicePoint(for p: CGPoint, flipped: Bool) -> CGPoint? {
         let b = bounds
         guard b.width > 0, b.height > 0 else { return nil }
         // Khung hình 16:9 đặt vừa màn hình
@@ -99,7 +99,9 @@ final class PreviewView: UIView {
         let u = (p.x - r.minX) / r.width
         let v = (p.y - r.minY) / r.height
         // Cảm biến camera sau nằm theo chiều ngang phải; ngang trái = xoay 180°
-        return orientation == .landscapeLeft ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
+        // Nút "Xoay hình" đảo thêm 180°
+        let left = (orientation == .landscapeLeft) != flipped
+        return left ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
     }
 
     func showFocus(at p: CGPoint) {

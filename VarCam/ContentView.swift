@@ -33,6 +33,15 @@ struct ContentView: View {
                     // Chừa góc trên bên phải cho dòng giờ trong hình
                     HStack(alignment: .top, spacing: 10) {
                         stats
+                        // Xoay hình 180° (iPhone gắn ngược / đang khoá xoay màn hình)
+                        Button { model.toggleRotate() } label: {
+                            Image(systemName: "rotate.right")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(model.settings.rotated ? .varGoldDark : .varText)
+                                .frame(width: 42, height: 42)
+                                .background(Circle().fill(model.settings.rotated ? Color.varGold : Color.varBg.opacity(0.75)))
+                        }
+                        .accessibilityLabel("Xoay hình 180 độ")
                         iconButton(showSettings ? "xmark" : "gearshape.fill") {
                             withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() }
                         }

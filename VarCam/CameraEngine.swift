@@ -13,6 +13,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var audioInput: AVCaptureDeviceInput?
     private var outputsAdded = false
     private var orientation: AVCaptureVideoOrientation = .landscapeRight
+    /// Xoay hình thêm 180° (iPhone gắn ngược / máy đang khoá xoay màn hình).
+    private var flipped = false
     private(set) var device: AVCaptureDevice?
 
     /// Gọi trên hàng đợi hình / tiếng riêng.
@@ -172,9 +174,27 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    func setFlipped(_ f: Bool) {
+        sessionQueue.async {
+            guard f != self.flipped else { return }
+            self.flipped = f
+            self.applyConnection()
+        }
+    }
+
     private func applyConnection() {
         guard let c = videoOut.connection(with: .video) else { return }
-        if c.isVideoOrientationSupported { c.videoOrientation = orientation }
+        var o = orientation
+        if flipped {
+            switch o {
+            case .landscapeLeft: o = .landscapeRight
+            case .landscapeRight: o = .landscapeLeft
+            case .portrait: o = .portraitUpsideDown
+            case .portraitUpsideDown: o = .portrait
+            @unknown default: break
+            }
+        }
+        if c.isVideoOrientationSupported { c.videoOrientation = o }
         if c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off }
     }
 
