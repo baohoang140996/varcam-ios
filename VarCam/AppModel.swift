@@ -29,6 +29,7 @@ final class AppModel: ObservableObject {
     private let aac = AACEncoder()
     private let frames = FrameProcessor()
     let server = RTSPServer()
+    private let control = ControlServer()
     private var timer: Timer?
     private var started = false
 
@@ -62,6 +63,15 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.hasAudio = true }
         }
         aac.onPacket = { bytes, ts in srv.pushAudio(bytes, ts: ts) }
+        // Mã PIN điều khiển từ tablet: tạo 1 lần, lưu lại
+        if settings.controlPin == nil {
+            settings.controlPin = String(format: "%04d", Int.random(in: 0...9999))
+            settings.save()
+        }
+        control.pinProvider = { [weak self] in self?.settings.controlPin ?? "" }
+        control.handler = { [weak self] m, p, body in
+            self?.handleControl(method: m, path: p, body: body) ?? (503, [:])
+        }
         server.onStatus = { [weak self] st in
             guard let self else { return }
             self.watchers = st.watchers
@@ -79,6 +89,7 @@ final class AppModel: ObservableObject {
                 encoder.invalidate()
                 camera.start()
                 server.start(name: settings.name)
+                control.start()
             }
             return
         }
@@ -102,6 +113,7 @@ final class AppModel: ObservableObject {
             }
             self.applyAll()
             self.server.start(name: self.settings.name)
+            self.control.start()
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         tick()
@@ -112,6 +124,7 @@ final class AppModel: ObservableObject {
         camera.stop()
         encoder.invalidate()
         server.stop()
+        control.stop()
     }
 
     private func requestAccess(_ done: @escaping (Bool) -> Void) {
@@ -189,6 +202,104 @@ final class AppModel: ObservableObject {
             camera.setLocked(false)
         }
         camera.focus(at: p)
+    }
+
+    var pin: String { settings.controlPin ?? "" }
+
+    // MARK: - Điều khiển từ tablet
+
+    func handleControl(method: String, path: String, body: [String: Any]) -> (Int, [String: Any]) {
+        switch (method, path) {
+        case ("GET", "/status"):
+            return (200, statusJSON())
+        case ("POST", "/settings"):
+            applyRemote(body)
+            return (200, statusJSON())
+        case ("POST", "/action"):
+            runAction(body)
+            return (200, statusJSON())
+        default:
+            return (404, ["error": "not found"])
+        }
+    }
+
+    private func num(_ v: Any?) -> Double? {
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String { return Double(s) }
+        return nil
+    }
+
+    private func applyRemote(_ b: [String: Any]) {
+        update { s in
+            if let r = b["resolution"] as? String, let v = Resolution(rawValue: r) { s.resolution = v }
+            if let f = num(b["fps"]).map({ Int($0) }), f == 30 || f == 60 { s.fps = f }
+            if let m = num(b["bitrateMbps"]).map({ Int($0) }), (2...20).contains(m) { s.bitrateMbps = m }
+            if let l = b["lens"] as? String, let v = Lens(rawValue: l), lenses.contains(v) { s.lens = v }
+            if let a = b["audio"] as? Bool { s.audio = a }
+            if let l = b["lighting"] as? String, let v = Lighting(rawValue: l) { s.lighting = v }
+            if let c = b["clock"] as? Bool { s.clock = c }
+            if let r = b["rotate180"] as? Bool { s.rotate180 = r }
+            if let g = b["grid"] as? Bool { s.grid = g }
+        }
+    }
+
+    private func runAction(_ b: [String: Any]) {
+        switch b["action"] as? String {
+        case "focus":
+            guard let x = num(b["x"]), let y = num(b["y"]) else { return }
+            if locked {
+                locked = false
+                camera.setLocked(false)
+            }
+            camera.focus(atFrameX: CGFloat(min(max(x, 0), 1)), y: CGFloat(min(max(y, 0), 1)))
+        case "lock":
+            let v = (b["value"] as? Bool) ?? !locked
+            if v != locked { toggleLock() }
+        case "zoom":
+            if let z = num(b["value"]) { setZoom(CGFloat(z)) }
+        case "dim":
+            dimmed = (b["value"] as? Bool) ?? !dimmed
+        default:
+            break
+        }
+    }
+
+    private func statusJSON() -> [String: Any] {
+        let s = settings
+        let thermalText: String
+        switch thermal {
+        case .serious: thermalText = "serious"
+        case .critical: thermalText = "critical"
+        case .fair: thermalText = "fair"
+        default: thermalText = "nominal"
+        }
+        return [
+            "name": s.name,
+            "resolution": s.resolution.rawValue,
+            "fps": s.fps,
+            "bitrateMbps": s.bitrateMbps,
+            "lens": s.lens.rawValue,
+            "lenses": lenses.map { $0.rawValue },
+            "lensLabels": lenses.map { $0.label },
+            "audio": s.audio,
+            "lighting": s.light.rawValue,
+            "clock": s.showClock,
+            "rotate180": s.rotated,
+            "grid": s.grid,
+            "zoom": Double(zoom),
+            "maxZoom": Double(camera.maxZoom),
+            "locked": locked,
+            "dimmed": dimmed,
+            "battery": Double(battery),
+            "charging": charging,
+            "thermal": thermalText,
+            "fpsNow": fps,
+            "mbpsNow": mbps,
+            "activeSize": activeSize,
+            "activeFps": activeFps,
+            "watchers": watchers.count,
+            "cameraError": cameraError ?? "",
+        ]
     }
 
     func setZoom(_ z: CGFloat) {

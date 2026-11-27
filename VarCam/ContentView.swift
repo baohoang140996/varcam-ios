@@ -160,8 +160,15 @@ struct ContentView: View {
             Text("TRÊN TABLET: Thêm camera → iPhone → Tìm")
                 .font(.system(size: 11, weight: .bold)).tracking(0.8)
                 .foregroundColor(.varMuted)
-            Text(model.settings.name)
-                .font(.system(size: 15, weight: .semibold)).foregroundColor(.varText)
+            HStack(spacing: 10) {
+                Text(model.settings.name)
+                    .font(.system(size: 15, weight: .semibold)).foregroundColor(.varText)
+                Text("Mã điều khiển: \(model.pin)")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundColor(.varGoldDark)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.varGold))
+            }
             ForEach(model.streamURLs, id: \.self) { url in
                 Text(url)
                     .font(.system(size: 14, weight: .medium, design: .monospaced))

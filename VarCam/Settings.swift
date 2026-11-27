@@ -79,6 +79,8 @@ struct StreamSettings: Codable, Equatable {
     var lighting: Lighting? = nil
 
     var light: Lighting { lighting ?? .mains50 }
+    /// Mã PIN 4 số để tablet được điều khiển iPhone này.
+    var controlPin: String? = nil
     /// Xoay hình 180° (để trống = không xoay).
     var rotate180: Bool? = nil
 

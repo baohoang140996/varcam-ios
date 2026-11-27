@@ -301,9 +301,22 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    /// Lấy nét theo điểm chạm trên HÌNH ĐÃ GỬI ĐI (0…1, góc trên trái) — dùng khi tablet chạm vào hình.
+    func focus(atFrameX u: CGFloat, y v: CGFloat) {
+        sessionQueue.async {
+            let left = (self.orientation == .landscapeLeft) != self.flipped
+            let p = left ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
+            self.applyFocus(p)
+        }
+    }
+
     /// Lấy nét + đo sáng tại điểm chạm (toạ độ camera 0…1).
     func focus(at p: CGPoint) {
-        sessionQueue.async {
+        sessionQueue.async { self.applyFocus(p) }
+    }
+
+    private func applyFocus(_ p: CGPoint) {
+        do {
             guard let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
             if dev.isFocusPointOfInterestSupported {
                 dev.focusPointOfInterest = p
@@ -318,6 +331,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             }
             dev.unlockForConfiguration()
         }
+    }
+
+    /// Mức zoom số tối đa của ống kính hiện tại (giới hạn 6×).
+    var maxZoom: CGFloat {
+        guard let dev = device else { return 1 }
+        return min(dev.activeFormat.videoMaxZoomFactor, 6)
     }
 
     /// Zoom số (phóng khung hình gửi đi). Trả về mức zoom thực tế qua [done].
