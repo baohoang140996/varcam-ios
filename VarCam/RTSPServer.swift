@@ -40,6 +40,8 @@ final class RTSPServer {
     let queue = DispatchQueue(label: "rtsp.server", qos: .userInteractive)
     /// Gọi trên main thread.
     var onStatus: ((Status) -> Void)?
+    /// Cần khung khoá ngay (tablet mới vào / vừa bỏ khung vì nghẽn). Gọi trên [queue].
+    var onNeedKeyframe: (() -> Void)?
 
     private var listener: NWListener?
     private var serviceName = ""
@@ -127,12 +129,19 @@ final class RTSPServer {
             for c in Array(self.clients.values) {
                 guard let ch = c.videoCh else { continue }
                 if c.pendingPlay != nil {
-                    guard key else { continue }
+                    // Phòng hờ: quá 2 s chưa có khung khoá thì vẫn trả lời PLAY (tablet không bị quá giờ chờ)
+                    let late = Date().timeIntervalSince(c.pendingSince) > 2
+                    guard key || late else { continue }
                     self.beginPlay(c, keyTs90k: ts90k)
+                    if !key { c.waitKey = true }
                 }
                 guard c.playing else { continue }
                 if c.pending > RTSPServer.dropBacklog { self.close(c); continue }
-                if c.pending > RTSPServer.maxBacklog { c.waitKey = true; continue }
+                if c.pending > RTSPServer.maxBacklog {
+                    if !c.waitKey { self.onNeedKeyframe?() }
+                    c.waitKey = true
+                    continue
+                }
                 if c.waitKey {
                     if !key { continue }
                     c.waitKey = false
@@ -359,6 +368,8 @@ final class RTSPServer {
             if c.base.isEmpty { c.base = url.hasSuffix("/") ? url : url + "/" }
             // Trả lời ngay trước khung khoá kế tiếp (≤ 1 s) để RTP-Info chỉ đúng gói đầu tiên
             c.pendingPlay = cseq
+            c.pendingSince = Date()
+            onNeedKeyframe?()
 
         case "PAUSE":
             c.playing = false
@@ -474,6 +485,7 @@ final class RTSPServer {
         var playing = false
         /// CSeq của lệnh PLAY đang chờ khung khoá.
         var pendingPlay: String?
+        var pendingSince = Date()
         var waitKey = true
         var vSeq = UInt16.random(in: 0...UInt16.max)
         var aSeq = UInt16.random(in: 0...UInt16.max)

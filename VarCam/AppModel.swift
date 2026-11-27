@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
         camera.onAudio = { sb in aac.append(sb) }
         encoder.onFormat = { v in srv.setVideo(v) }
         encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
+        server.onNeedKeyframe = { enc.requestKeyframe() }
         aac.onFormat = { [weak self] a in
             srv.setAudio(a)
             DispatchQueue.main.async { self?.hasAudio = true }

@@ -27,6 +27,17 @@ final class H264Encoder {
     private var lastSps: [UInt8] = []
     private var lastPps: [UInt8] = []
     private var frameCount = 0
+    /// Thời điểm khung khoá gần nhất đã yêu cầu. VideoToolbox trên iPhone không chắc tôn trọng
+    /// MaxKeyFrameIntervalDuration nên app tự ép khung khoá mỗi 1 giây.
+    private var lastKeyPts: CMTime = .invalid
+    private var forceKey = false
+
+    /// Ép khung kế tiếp là khung khoá (khi có tablet mới kết nối hoặc vừa mất gói).
+    func requestKeyframe() {
+        lock.lock()
+        forceKey = true
+        lock.unlock()
+    }
 
     /// Đổi số khung/giây hoặc bitrate (áp dụng từ khung kế tiếp).
     func configure(fps: Int, bitrateMbps: Int) {
@@ -69,13 +80,21 @@ final class H264Encoder {
             width = w
             height = h
             needsRebuild = false
+            lastKeyPts = .invalid
         }
         let s = session
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        var key = forceKey || !lastKeyPts.isValid || CMTimeGetSeconds(CMTimeSubtract(pts, lastKeyPts)) >= 1.0
+        if CMTimeCompare(pts, lastKeyPts) < 0 { key = true }
+        if key {
+            lastKeyPts = pts
+            forceKey = false
+        }
         lock.unlock()
         guard let s else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let props: CFDictionary? = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
-                                        frameProperties: nil, infoFlagsOut: nil) { [weak self] status, _, buffer in
+                                        frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, buffer in
             guard status == noErr, let buffer, let self else { return }
             self.handle(buffer)
         }
@@ -164,6 +183,20 @@ final class H264Encoder {
             i += len
         }
         guard !nals.isEmpty else { return }
+        // Xác định khung khoá chắc chắn nhất: có NAL IDR (loại 5)
+        let hasIdr = nals.contains { !$0.isEmpty && ($0[0] & 0x1F) == 5 }
+        if hasIdr && !key, let fmt = CMSampleBufferGetFormatDescription(sb) {
+            // Khung khoá nhưng thẻ đính kèm không báo → vẫn chèn SPS/PPS
+            var p0: UnsafePointer<UInt8>?, p1: UnsafePointer<UInt8>?
+            var n0 = 0, n1 = 0
+            if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 0, parameterSetPointerOut: &p0, parameterSetSizeOut: &n0, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
+               CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 1, parameterSetPointerOut: &p1, parameterSetSizeOut: &n1, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
+               let p0, let p1 {
+                nals.insert(Array(UnsafeBufferPointer(start: p1, count: n1)), at: 0)
+                nals.insert(Array(UnsafeBufferPointer(start: p0, count: n0)), at: 0)
+            }
+        }
+        key = key || hasIdr
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         let ts90k = CMTimeConvertScale(pts, timescale: 90_000, method: .default).value
