@@ -148,7 +148,7 @@ final class AppModel: ObservableObject {
             applyAll()
         } else {
             if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: s.bitrateMbps) }
-            if s.fastShutter != old.fastShutter { camera.setFastShutter(s.fastShutter) }
+            if s.light != old.light { camera.setLighting(s.light) }
         }
     }
 

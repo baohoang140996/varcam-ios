@@ -351,10 +351,14 @@ struct SettingsPanel: View {
                     hint("Mbps. Nếu phát live Facebook từ tablet, nên chọn 6–8.")
                 }
 
-                section("HÌNH & TIẾNG") {
-                    toggle("Chống nhoè bóng (màn trập 1/500 s)", model.settings.fastShutter) { v in
-                        model.update { $0.fastShutter = v }
+                section("ÁNH SÁNG SÂN") {
+                    segmented(Lighting.allCases, selected: model.settings.light, label: { $0.label }) { l in
+                        model.update { $0.lighting = l }
                     }
+                    hint(lightingHint(model.settings.light))
+                }
+
+                section("HÌNH & TIẾNG") {
                     toggle("Gửi kèm tiếng mic", model.settings.audio) { v in
                         model.update { $0.audio = v }
                     }
@@ -382,6 +386,14 @@ struct SettingsPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.system(size: 11, weight: .bold)).tracking(1).foregroundColor(.varMuted)
             content()
+        }
+    }
+
+    private func lightingHint(_ l: Lighting) -> String {
+        switch l {
+        case .mains50: return "Màn trập khoá 1/100 s theo nhịp đèn điện 50 Hz → hình không nháy dưới đèn sân. Dùng được cả ban ngày."
+        case .outdoor: return "Màn trập nhanh 1/500 s, bóng nét nhất. Chỉ dùng dưới nắng — dưới đèn sân sẽ bị nháy hình."
+        case .auto: return "iPhone tự chỉnh hoàn toàn. Bóng bay nhanh có thể bị nhoè."
         }
     }
 

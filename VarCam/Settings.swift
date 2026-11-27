@@ -22,6 +22,24 @@ enum Lens: String, Codable, CaseIterable {
     }
 }
 
+/// Ánh sáng sân → cách đặt màn trập.
+enum Lighting: String, Codable, CaseIterable {
+    /// Nắng / trời sáng: màn trập nhanh tối đa 1/500 s, bóng không nhoè.
+    case outdoor
+    /// Đèn sân (điện 50 Hz ở Việt Nam): màn trập khoá đúng 1/100 s → không nháy hình.
+    case mains50
+    /// Để iPhone tự chỉnh hoàn toàn.
+    case auto
+
+    var label: String {
+        switch self {
+        case .outdoor: return "Ngoài trời"
+        case .mains50: return "Đèn sân"
+        case .auto: return "Tự động"
+        }
+    }
+}
+
 enum Resolution: String, Codable, CaseIterable {
     case p720, p1080
 
@@ -57,6 +75,10 @@ struct StreamSettings: Codable, Equatable {
     var clock: Bool? = nil
 
     var showClock: Bool { clock ?? true }
+    /// Ánh sáng sân (để trống = Đèn sân 50 Hz: an toàn cả ban ngày lẫn buổi tối).
+    var lighting: Lighting? = nil
+
+    var light: Lighting { lighting ?? .mains50 }
     /// Xoay hình 180° (để trống = không xoay).
     var rotate180: Bool? = nil
 
