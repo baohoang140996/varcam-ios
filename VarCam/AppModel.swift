@@ -1,0 +1,191 @@
+import AVFoundation
+import SwiftUI
+import UIKit
+
+/// Nối camera → bộ mã hoá → máy chủ RTSP, và giữ trạng thái cho giao diện.
+final class AppModel: ObservableObject {
+    @Published private(set) var settings: StreamSettings
+    @Published var watchers: [String] = []
+    @Published var listening = false
+    @Published var serverError: String?
+    @Published var cameraError: String?
+    @Published var permissionDenied = false
+    @Published var fps = 0
+    @Published var mbps: Double = 0
+    @Published var ips: [String] = []
+    @Published var thermal = ProcessInfo.processInfo.thermalState
+    @Published var battery: Float = -1
+    @Published var charging = false
+    @Published var locked = false
+    @Published var dimmed = false
+    @Published var zoom: CGFloat = 1
+    @Published var activeFps = 0
+    @Published var activeSize = ""
+    @Published var hasAudio = false
+    let lenses: [Lens]
+
+    let camera = CameraEngine()
+    private let encoder = H264Encoder()
+    private let aac = AACEncoder()
+    let server = RTSPServer()
+    private var timer: Timer?
+    private var started = false
+
+    init() {
+        settings = StreamSettings.load()
+        lenses = CameraEngine.availableLenses()
+        if !lenses.contains(settings.lens) { settings.lens = .wide }
+
+        let enc = encoder
+        let aac = aac
+        let srv = server
+        camera.onVideo = { sb in enc.encode(sb) }
+        // Tắt tiếng = gỡ mic khỏi phiên quay, nên ở đây không cần kiểm tra lại
+        camera.onAudio = { sb in aac.append(sb) }
+        encoder.onFormat = { v in srv.setVideo(v) }
+        encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
+        aac.onFormat = { [weak self] a in
+            srv.setAudio(a)
+            DispatchQueue.main.async { self?.hasAudio = true }
+        }
+        aac.onPacket = { bytes, ts in srv.pushAudio(bytes, ts: ts) }
+        server.onStatus = { [weak self] st in
+            guard let self else { return }
+            self.watchers = st.watchers
+            self.listening = st.listening
+            self.serverError = st.error
+        }
+    }
+
+    // MARK: - Vòng đời
+
+    func start() {
+        guard !started else {
+            camera.start()
+            return
+        }
+        started = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.thermal = ProcessInfo.processInfo.thermalState
+        }
+        requestAccess { [weak self] ok in
+            guard let self else { return }
+            guard ok else {
+                self.permissionDenied = true
+                return
+            }
+            self.applyAll()
+            self.server.start(name: self.settings.name)
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        tick()
+    }
+
+    func pause() {
+        camera.stop()
+    }
+
+    private func requestAccess(_ done: @escaping (Bool) -> Void) {
+        AVCaptureDevice.requestAccess(for: .video) { video in
+            AVCaptureDevice.requestAccess(for: .audio) { _ in
+                DispatchQueue.main.async { done(video) }
+            }
+        }
+    }
+
+    private func tick() {
+        fps = encoder.takeFrameCount()
+        server.takeSentBytes { [weak self] b in self?.mbps = Double(b) * 8 / 1_000_000 }
+        ips = NetInfo.localIPv4()
+        let dev = UIDevice.current
+        battery = dev.batteryLevel
+        charging = dev.batteryState == .charging || dev.batteryState == .full
+        thermal = ProcessInfo.processInfo.thermalState
+    }
+
+    // MARK: - Cấu hình
+
+    func update(_ change: (inout StreamSettings) -> Void) {
+        let old = settings
+        var s = settings
+        change(&s)
+        guard s != old else { return }
+        settings = s
+        s.save()
+        if s.name != old.name { server.rename(s.name) }
+        if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio {
+            applyAll()
+        } else {
+            if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: s.bitrateMbps) }
+            if s.fastShutter != old.fastShutter { camera.setFastShutter(s.fastShutter) }
+        }
+    }
+
+    private func applyAll() {
+        let s = settings
+        locked = false
+        zoom = 1
+        if !s.audio {
+            server.setAudio(nil)
+            hasAudio = false
+        }
+        aac.reset()
+        camera.apply(s) { [weak self] r in
+            guard let self else { return }
+            self.cameraError = r.error
+            self.activeFps = r.fps
+            self.activeSize = r.width > 0 ? "\(r.width)×\(r.height)" : ""
+            self.encoder.configure(fps: r.fps > 0 ? r.fps : s.fps, bitrateMbps: s.bitrateMbps)
+        }
+    }
+
+    func toggleLock() {
+        locked.toggle()
+        camera.setLocked(locked)
+    }
+
+    func focus(at p: CGPoint) {
+        if locked {
+            locked = false
+            camera.setLocked(false)
+        }
+        camera.focus(at: p)
+    }
+
+    func setZoom(_ z: CGFloat) {
+        camera.zoom(to: z) { [weak self] real in self?.zoom = real }
+    }
+
+    var streamURLs: [String] {
+        ips.map { "rtsp://\($0):\(RTSPServer.port)\(RTSPServer.path)" }
+    }
+}
+
+enum NetInfo {
+    /// Địa chỉ IPv4 của iPhone trên Wi-Fi (en0) và Điểm truy cập cá nhân (bridge…).
+    static func localIPv4() -> [String] {
+        var result: [(String, String)] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
+        defer { freeifaddrs(ifaddr) }
+        var p: UnsafeMutablePointer<ifaddrs>? = first
+        while let cur = p {
+            let ifa = cur.pointee
+            p = ifa.ifa_next
+            guard let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: ifa.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: host)
+            if ip.hasPrefix("169.254.") { continue }
+            result.append((name, ip))
+        }
+        // Wi-Fi trước, rồi điểm truy cập
+        return result.sorted { a, b in
+            (a.0 == "en0" ? 0 : a.0.hasPrefix("bridge") ? 1 : 2) < (b.0 == "en0" ? 0 : b.0.hasPrefix("bridge") ? 1 : 2)
+        }.map { $0.1 }
+    }
+}

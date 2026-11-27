@@ -1,0 +1,175 @@
+import CoreMedia
+import Foundation
+import VideoToolbox
+
+/// Mã hoá H.264 bằng chip phần cứng của iPhone (VideoToolbox).
+///  - Không có B-frame (độ trễ thấp, tablet tua từng khung chính xác).
+///  - Khung khoá mỗi 1 giây (tablet cắt đoạn ghi 2 giây bắt đầu từ khung khoá).
+///  - SPS/PPS gửi kèm mỗi khung khoá để tablet bắt hình lại ngay khi Wi-Fi chập chờn.
+final class H264Encoder {
+    struct Frame {
+        let nals: [[UInt8]]
+        let ts90k: Int64
+        let key: Bool
+    }
+
+    var onFrame: ((Frame) -> Void)?
+    /// SPS, PPS, rộng, cao — gọi mỗi khi bộ tham số đổi.
+    var onFormat: ((RTSPServer.Video) -> Void)?
+
+    private let lock = NSLock()
+    private var session: VTCompressionSession?
+    private var width = 0
+    private var height = 0
+    private var fps = 60
+    private var bitrate = 10_000_000
+    private var needsRebuild = true
+    private var lastSps: [UInt8] = []
+    private var lastPps: [UInt8] = []
+    private var frameCount = 0
+
+    /// Đổi số khung/giây hoặc bitrate (áp dụng từ khung kế tiếp).
+    func configure(fps: Int, bitrateMbps: Int) {
+        lock.lock()
+        if fps != self.fps { needsRebuild = true }
+        self.fps = fps
+        self.bitrate = bitrateMbps * 1_000_000
+        if let s = session, !needsRebuild { applyRate(s) }
+        lock.unlock()
+    }
+
+    /// Số khung đã mã hoá xong từ lần gọi trước.
+    func takeFrameCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let n = frameCount
+        frameCount = 0
+        return n
+    }
+
+    func invalidate() {
+        lock.lock()
+        let s = session
+        session = nil
+        needsRebuild = true
+        lock.unlock()
+        // Ngoài khoá: các khung đang mã hoá dở sẽ gọi handle() (cũng cần khoá)
+        if let s { VTCompressionSessionInvalidate(s) }
+    }
+
+    /// Gọi trên hàng đợi hình của camera.
+    func encode(_ sb: CMSampleBuffer) {
+        guard let img = CMSampleBufferGetImageBuffer(sb) else { return }
+        let w = CVPixelBufferGetWidth(img)
+        let h = CVPixelBufferGetHeight(img)
+        lock.lock()
+        if session == nil || needsRebuild || w != width || h != height {
+            if let s = session { VTCompressionSessionInvalidate(s) }
+            session = makeSession(width: w, height: h)
+            width = w
+            height = h
+            needsRebuild = false
+        }
+        let s = session
+        lock.unlock()
+        guard let s else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
+                                        frameProperties: nil, infoFlagsOut: nil) { [weak self] status, _, buffer in
+            guard status == noErr, let buffer, let self else { return }
+            self.handle(buffer)
+        }
+    }
+
+    private func makeSession(width: Int, height: Int) -> VTCompressionSession? {
+        var out: VTCompressionSession?
+        let st = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
+                                            codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+                                            imageBufferAttributes: nil, compressedDataAllocator: nil,
+                                            outputCallback: nil, refcon: nil, compressionSessionOut: &out)
+        guard st == noErr, let s = out else { return nil }
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps))
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 1.0))
+        applyRate(s)
+        VTCompressionSessionPrepareToEncodeFrames(s)
+        return s
+    }
+
+    private func applyRate(_ s: VTCompressionSession) {
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+        // Trần tức thời 1.5× trong 1 giây để khung khoá không làm nghẽn Wi-Fi
+        let limits = [NSNumber(value: bitrate * 3 / 2 / 8), NSNumber(value: 1)] as CFArray
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
+    }
+
+    private func handle(_ sb: CMSampleBuffer) {
+        var key = true
+        if let att = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[CFString: Any]],
+           let first = att.first, let notSync = first[kCMSampleAttachmentKey_NotSync] as? Bool {
+            key = !notSync
+        }
+
+        var nals: [[UInt8]] = []
+        if key, let fmt = CMSampleBufferGetFormatDescription(sb) {
+            var count = 0
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 0, parameterSetPointerOut: nil,
+                                                               parameterSetSizeOut: nil, parameterSetCountOut: &count,
+                                                               nalUnitHeaderLengthOut: nil)
+            var sets: [[UInt8]] = []
+            for i in 0..<count {
+                var ptr: UnsafePointer<UInt8>?
+                var size = 0
+                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: i, parameterSetPointerOut: &ptr,
+                                                                      parameterSetSizeOut: &size, parameterSetCountOut: nil,
+                                                                      nalUnitHeaderLengthOut: nil) == noErr, let ptr {
+                    sets.append(Array(UnsafeBufferPointer(start: ptr, count: size)))
+                }
+            }
+            if sets.count >= 2 {
+                nals.append(sets[0])
+                nals.append(sets[1])
+                lock.lock()
+                let changed = sets[0] != lastSps || sets[1] != lastPps
+                lastSps = sets[0]
+                lastPps = sets[1]
+                let info = RTSPServer.Video(sps: sets[0], pps: sets[1], fps: fps, width: width, height: height)
+                lock.unlock()
+                if changed { onFormat?(info) }
+            }
+        }
+
+        guard let block = CMSampleBufferGetDataBuffer(sb) else { return }
+        let total = CMBlockBufferGetDataLength(block)
+        guard total > 4 else { return }
+        var bytes = [UInt8](repeating: 0, count: total)
+        let st = bytes.withUnsafeMutableBytes { raw -> OSStatus in
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: raw.baseAddress!)
+        }
+        guard st == kCMBlockBufferNoErr else { return }
+        // Dữ liệu dạng AVCC: [độ dài 4 byte][NAL]...
+        var i = 0
+        while i + 4 <= total {
+            let len = Int(bytes[i]) << 24 | Int(bytes[i + 1]) << 16 | Int(bytes[i + 2]) << 8 | Int(bytes[i + 3])
+            i += 4
+            guard len > 0, i + len <= total else { break }
+            let type = bytes[i] & 0x1F
+            // Bỏ SEI/AUD; SPS/PPS đã thêm ở trên
+            if type != 6 && type != 9 && type != 7 && type != 8 {
+                nals.append(Array(bytes[i..<(i + len)]))
+            }
+            i += len
+        }
+        guard !nals.isEmpty else { return }
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let ts90k = CMTimeConvertScale(pts, timescale: 90_000, method: .default).value
+        lock.lock()
+        frameCount += 1
+        lock.unlock()
+        onFrame?(Frame(nals: nals, ts90k: ts90k, key: key))
+    }
+}

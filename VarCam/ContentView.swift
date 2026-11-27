@@ -1,0 +1,369 @@
+import SwiftUI
+
+// Bộ màu giống app VAR Pickleball trên tablet
+extension Color {
+    static let varBg = Color(red: 0.039, green: 0.051, blue: 0.071)
+    static let varSurface = Color(red: 0.067, green: 0.086, blue: 0.114)
+    static let varSurface2 = Color(red: 0.094, green: 0.125, blue: 0.165)
+    static let varStroke = Color(red: 0.145, green: 0.188, blue: 0.251)
+    static let varText = Color(red: 0.914, green: 0.933, blue: 0.957)
+    static let varMuted = Color(red: 0.549, green: 0.600, blue: 0.663)
+    static let varGold = Color(red: 0.957, green: 0.718, blue: 0.251)
+    static let varGoldDark = Color(red: 0.180, green: 0.145, blue: 0.059)
+    static let varRed = Color(red: 0.898, green: 0.282, blue: 0.302)
+    static let varGreen = Color(red: 0.204, green: 0.827, blue: 0.600)
+    static let varAmber = Color(red: 0.961, green: 0.647, blue: 0.141)
+}
+
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showSettings = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            CameraPreview(model: model).ignoresSafeArea()
+            if model.settings.grid { GridOverlay().ignoresSafeArea().allowsHitTesting(false) }
+
+            VStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    brand
+                    statusPill
+                    Spacer()
+                    stats
+                    iconButton(showSettings ? "xmark" : "gearshape.fill") {
+                        withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() }
+                    }
+                }
+                warnings
+                Spacer()
+                HStack(alignment: .bottom, spacing: 10) {
+                    addressCard
+                    Spacer()
+                    controls
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            if showSettings {
+                HStack {
+                    Spacer()
+                    SettingsPanel()
+                        .frame(width: 340)
+                        .transition(.move(edge: .trailing))
+                }
+                .padding(.top, 64)
+                .padding([.trailing, .bottom], 12)
+            }
+
+            if model.dimmed { dimOverlay }
+        }
+        .statusBarHidden(true)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Thanh trên
+
+    private var brand: some View {
+        HStack(spacing: 8) {
+            Text("VAR")
+                .font(.system(size: 15, weight: .heavy))
+                .foregroundColor(Color.varGoldDark)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.varGold))
+            Text("CAM")
+                .font(.system(size: 15, weight: .bold))
+                .tracking(2)
+                .foregroundColor(.varText)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Capsule().fill(Color.varBg.opacity(0.75)))
+    }
+
+    private var statusPill: some View {
+        let live = !model.watchers.isEmpty
+        let text: String
+        let color: Color
+        if model.permissionDenied {
+            text = "Chưa cho phép Camera"; color = .varRed
+        } else if !model.listening {
+            text = "Đang mở máy chủ…"; color = .varAmber
+        } else if live {
+            text = model.watchers.count == 1 ? "ĐANG PHÁT · tablet \(model.watchers[0])" : "ĐANG PHÁT · \(model.watchers.count) tablet"
+            color = .varGreen
+        } else {
+            text = "Chờ tablet kết nối"; color = .varAmber
+        }
+        return HStack(spacing: 7) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(.varText)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Capsule().fill(Color.varBg.opacity(0.75)))
+        .overlay(Capsule().stroke(color.opacity(0.5), lineWidth: 1))
+    }
+
+    private var stats: some View {
+        HStack(spacing: 6) {
+            chip("\(model.fps) fps")
+            chip(String(format: "%.1f Mbps", model.mbps))
+            if model.battery >= 0 {
+                chip("\(model.charging ? "⚡︎" : "")\(Int(model.battery * 100))%",
+                     color: model.battery < 0.2 && !model.charging ? .varRed : .varText)
+            }
+            if model.thermal == .serious || model.thermal == .critical {
+                chip("Máy nóng", color: .varRed)
+            }
+        }
+    }
+
+    @ViewBuilder private var warnings: some View {
+        VStack(spacing: 6) {
+            if model.permissionDenied {
+                banner("Vào Cài đặt → VAR Cam → bật Camera và Micro, rồi mở lại app.", .varRed)
+            }
+            if let e = model.cameraError { banner(e, .varAmber) }
+            if let e = model.serverError, !model.listening { banner(e, .varRed) }
+            if model.thermal == .critical {
+                banner("iPhone quá nóng — iOS có thể giảm hình. Che nắng, tháo ốp, hạ xuống 30 khung/giây.", .varRed)
+            } else if model.thermal == .serious {
+                banner("iPhone đang nóng. Nên che nắng hoặc hạ xuống 30 khung/giây.", .varAmber)
+            }
+            if model.ips.isEmpty {
+                banner("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet (hoặc bật Điểm truy cập cá nhân).", .varAmber)
+            }
+        }
+        .frame(maxWidth: 620)
+    }
+
+    // MARK: - Dưới
+
+    private var addressCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("TRÊN TABLET: Thêm camera → iPhone → Tìm")
+                .font(.system(size: 11, weight: .bold)).tracking(0.8)
+                .foregroundColor(.varMuted)
+            Text(model.settings.name)
+                .font(.system(size: 15, weight: .semibold)).foregroundColor(.varText)
+            ForEach(model.streamURLs, id: \.self) { url in
+                Text(url)
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundColor(.varGold)
+            }
+            Text("\(model.activeSize) · \(model.activeFps) khung/giây · \(model.settings.bitrateMbps) Mbps · \(model.hasAudio && model.settings.audio ? "có tiếng" : "không tiếng")")
+                .font(.system(size: 12)).foregroundColor(.varMuted)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.varStroke, lineWidth: 1))
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            if model.zoom > 1.01 {
+                Button { model.setZoom(1) } label: {
+                    Text(String(format: "%.1f×", model.zoom))
+                        .font(.system(size: 14, weight: .bold)).foregroundColor(.varGold)
+                        .frame(width: 64, height: 52)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
+                }
+            }
+            Button { model.toggleLock() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: model.locked ? "lock.fill" : "lock.open")
+                    Text(model.locked ? "Đã khoá nét & sáng" : "Khoá nét & sáng")
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(model.locked ? .varGold : .varText)
+                .padding(.horizontal, 16).frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 14).fill(model.locked ? Color.varGoldDark : Color.varBg.opacity(0.8)))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(model.locked ? Color.varGold : Color.varStroke, lineWidth: 1))
+            }
+            Button { model.dimmed = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "moon.fill")
+                    Text("Tắt màn hình")
+                }
+                .font(.system(size: 14, weight: .semibold)).foregroundColor(.varText)
+                .padding(.horizontal, 16).frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.varStroke, lineWidth: 1))
+            }
+        }
+    }
+
+    private var dimOverlay: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Circle().fill(model.watchers.isEmpty ? Color.varAmber : Color.varGreen).frame(width: 8, height: 8)
+                    Text(model.watchers.isEmpty ? "VAR Cam đang chờ tablet" : "VAR Cam đang phát")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text("Màn hình tối để đỡ nóng và tốn pin · chạm để mở lại")
+                    .font(.system(size: 12))
+            }
+            .foregroundColor(Color.white.opacity(0.35))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.dimmed = false }
+    }
+
+    // MARK: - Phần tử nhỏ
+
+    private func chip(_ s: String, color: Color = .varText) -> some View {
+        Text(s)
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .foregroundColor(color)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Capsule().fill(Color.varBg.opacity(0.75)))
+    }
+
+    private func banner(_ s: String, _ color: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(color)
+            Text(s).font(.system(size: 13)).foregroundColor(.varText)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.varBg.opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.6), lineWidth: 1))
+    }
+
+    private func iconButton(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.varText)
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(Color.varBg.opacity(0.75)))
+        }
+    }
+}
+
+/// Lưới 3×3 + dấu giữa để căn vạch sân.
+struct GridOverlay: View {
+    var body: some View {
+        GeometryReader { g in
+            Path { p in
+                let w = g.size.width, h = g.size.height
+                for i in 1...2 {
+                    let x = w * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: h))
+                    let y = h * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: w, y: y))
+                }
+                p.move(to: CGPoint(x: w / 2 - 14, y: h / 2)); p.addLine(to: CGPoint(x: w / 2 + 14, y: h / 2))
+                p.move(to: CGPoint(x: w / 2, y: h / 2 - 14)); p.addLine(to: CGPoint(x: w / 2, y: h / 2 + 14))
+            }
+            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+        }
+    }
+}
+
+struct SettingsPanel: View {
+    @EnvironmentObject var model: AppModel
+    @State private var name = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                section("TÊN HIỆN TRÊN TABLET") {
+                    TextField("VAR Cam iPhone", text: $name, onCommit: {
+                        let n = name.trimmingCharacters(in: .whitespaces)
+                        model.update { $0.name = n.isEmpty ? "VAR Cam iPhone" : String(n.prefix(40)) }
+                    })
+                    .textFieldStyle(.plain)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.varSurface2))
+                    .foregroundColor(.varText)
+                }
+
+                if model.lenses.count > 1 {
+                    section("ỐNG KÍNH") {
+                        segmented(model.lenses, selected: model.settings.lens, label: { $0.label }) { l in
+                            model.update { $0.lens = l }
+                        }
+                    }
+                }
+
+                section("ĐỘ PHÂN GIẢI") {
+                    segmented(Resolution.allCases, selected: model.settings.resolution, label: { $0.label }) { r in
+                        model.update { $0.resolution = r }
+                    }
+                }
+
+                section("KHUNG / GIÂY") {
+                    segmented([30, 60], selected: model.settings.fps, label: { "\($0)" }) { f in
+                        model.update { $0.fps = f }
+                    }
+                    hint("60 khung/giây giúp tua chậm VAR rõ hơn. Máy nóng thì hạ về 30.")
+                }
+
+                section("CHẤT LƯỢNG (BITRATE)") {
+                    segmented([6, 8, 10, 14], selected: model.settings.bitrateMbps, label: { "\($0)" }) { b in
+                        model.update { $0.bitrateMbps = b }
+                    }
+                    hint("Mbps. Nếu phát live Facebook từ tablet, nên chọn 6–8.")
+                }
+
+                section("HÌNH & TIẾNG") {
+                    toggle("Chống nhoè bóng (màn trập 1/500 s)", model.settings.fastShutter) { v in
+                        model.update { $0.fastShutter = v }
+                    }
+                    toggle("Gửi kèm tiếng mic", model.settings.audio) { v in
+                        model.update { $0.audio = v }
+                    }
+                    toggle("Lưới căn khung", model.settings.grid) { v in
+                        model.update { $0.grid = v }
+                    }
+                }
+
+                section("MẸO ĐẶT MÁY") {
+                    hint("• Cắm sạc liên tục, tháo ốp, tránh nắng trực tiếp.\n• Chạm vào vạch sân để lấy nét, rồi bấm \"Khoá nét & sáng\".\n• Bật chế độ Không làm phiền để cuộc gọi không chen ngang.\n• Wi-Fi yếu: đặt iPhone gần router hoặc hạ bitrate.")
+                }
+            }
+            .padding(16)
+        }
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color.varSurface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.varStroke, lineWidth: 1))
+        .onAppear { name = model.settings.name }
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 11, weight: .bold)).tracking(1).foregroundColor(.varMuted)
+            content()
+        }
+    }
+
+    private func hint(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundColor(.varMuted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func segmented<T: Hashable>(_ items: [T], selected: T, label: @escaping (T) -> String,
+                                        pick: @escaping (T) -> Void) -> some View {
+        HStack(spacing: 6) {
+            ForEach(items, id: \.self) { item in
+                let on = item == selected
+                Button { pick(item) } label: {
+                    Text(label(item))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(on ? .varGold : .varText)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(on ? Color.varGoldDark : Color.varSurface2))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.varGold.opacity(0.7) : Color.varStroke, lineWidth: 1))
+                }
+            }
+        }
+    }
+
+    private func toggle(_ title: String, _ value: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { value }, set: set)) {
+            Text(title).font(.system(size: 14)).foregroundColor(.varText)
+        }
+        .tint(.varGold)
+    }
+}

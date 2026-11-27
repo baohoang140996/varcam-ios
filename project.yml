@@ -1,0 +1,30 @@
+# Tạo VarCam.xcodeproj bằng XcodeGen:  brew install xcodegen && xcodegen generate
+name: VarCam
+options:
+  bundleIdPrefix: com.varcheck
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  VarCam:
+    type: application
+    platform: iOS
+    sources:
+      - path: VarCam
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: VarCam
+        PRODUCT_BUNDLE_IDENTIFIER: com.varcheck.varcam
+        INFOPLIST_FILE: VarCam/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
+schemes:
+  VarCam:
+    build:
+      targets:
+        VarCam: all
