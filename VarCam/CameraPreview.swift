@@ -2,7 +2,8 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Khung xem trước camera. Chạm = lấy nét/đo sáng chỗ đó, chụm 2 ngón = zoom.
+/// Khung xem trước: hiện ĐÚNG khung hình gửi sang tablet (đã chèn giờ), không phải hình thô.
+/// Chạm = lấy nét/đo sáng chỗ đó, chụm 2 ngón = zoom.
 struct CameraPreview: UIViewRepresentable {
     let model: AppModel
 
@@ -10,9 +11,9 @@ struct CameraPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PreviewView {
         let v = PreviewView()
-        v.previewLayer.session = model.camera.session
-        v.previewLayer.videoGravity = .resizeAspect
+        v.displayLayer.videoGravity = .resizeAspect
         v.backgroundColor = .black
+        model.attachPreview(v.displayLayer)
         let c = context.coordinator
         c.view = v
         v.addGestureRecognizer(UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:))))
@@ -33,7 +34,7 @@ struct CameraPreview: UIViewRepresentable {
         @objc func tap(_ g: UITapGestureRecognizer) {
             guard let v = view else { return }
             let p = g.location(in: v)
-            let dp = v.previewLayer.captureDevicePointConverted(fromLayerPoint: p)
+            guard let dp = v.devicePoint(for: p) else { return }
             model.focus(at: dp)
             v.showFocus(at: p)
         }
@@ -49,10 +50,11 @@ struct CameraPreview: UIViewRepresentable {
 }
 
 final class PreviewView: UIView {
-    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-    var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
     var onOrientation: ((AVCaptureVideoOrientation) -> Void)?
-    private var lastOrientation: AVCaptureVideoOrientation?
+    private var orientation: AVCaptureVideoOrientation = .landscapeRight
+    private var reported = false
     private let focusRing = UIView()
 
     override init(frame: CGRect) {
@@ -63,11 +65,6 @@ final class PreviewView: UIView {
         focusRing.alpha = 0
         focusRing.isUserInteractionEnabled = false
         addSubview(focusRing)
-        // Kết nối của khung xem trước chỉ có khi camera đã chạy → đặt lại hướng lúc đó
-        NotificationCenter.default.addObserver(forName: .AVCaptureSessionDidStartRunning, object: nil, queue: .main) { [weak self] _ in
-            self?.setNeedsLayout()
-            self?.layoutIfNeeded()
-        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -82,14 +79,27 @@ final class PreviewView: UIView {
         case .portraitUpsideDown: o = .portraitUpsideDown
         default: o = .landscapeRight
         }
-        // Luôn kiểm tra lại (kết nối có thể mới xuất hiện sau khi camera chạy)
-        if let conn = previewLayer.connection, conn.isVideoOrientationSupported, conn.videoOrientation != o {
-            conn.videoOrientation = o
-        }
-        if o != lastOrientation {
-            lastOrientation = o
+        if o != orientation || !reported {
+            orientation = o
+            reported = true
             onOrientation?(o)
         }
+    }
+
+    /// Điểm chạm trên màn hình → toạ độ camera (0…1, theo chiều cảm biến) để lấy nét.
+    func devicePoint(for p: CGPoint) -> CGPoint? {
+        let b = bounds
+        guard b.width > 0, b.height > 0 else { return nil }
+        // Khung hình 16:9 đặt vừa màn hình
+        let aspect: CGFloat = 16.0 / 9.0
+        var w = b.width, h = b.width / aspect
+        if h > b.height { h = b.height; w = h * aspect }
+        let r = CGRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: h)
+        guard r.contains(p) else { return nil }
+        let u = (p.x - r.minX) / r.width
+        let v = (p.y - r.minY) / r.height
+        // Cảm biến camera sau nằm theo chiều ngang phải; ngang trái = xoay 180°
+        return orientation == .landscapeLeft ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
     }
 
     func showFocus(at p: CGPoint) {

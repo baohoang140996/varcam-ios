@@ -53,6 +53,10 @@ struct StreamSettings: Codable, Equatable {
     var fastShutter: Bool = true
     /// Lưới căn khung trên màn hình iPhone (không có trong hình phát đi).
     var grid: Bool = true
+    /// Chèn giờ HH:mm:ss vào góc trên bên phải của hình (để trống = bật).
+    var clock: Bool? = nil
+
+    var showClock: Bool { clock ?? true }
 
     private static let key = "streamSettings"
 

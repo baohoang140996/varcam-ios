@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
     let camera = CameraEngine()
     private let encoder = H264Encoder()
     private let aac = AACEncoder()
+    private let frames = FrameProcessor()
     let server = RTSPServer()
     private var timer: Timer?
     private var started = false
@@ -39,7 +40,13 @@ final class AppModel: ObservableObject {
         let enc = encoder
         let aac = aac
         let srv = server
-        camera.onVideo = { sb in enc.encode(sb) }
+        let proc = frames
+        proc.showClock = settings.showClock
+        // Chèn giờ → hiện lên màn hình iPhone → mã hoá gửi tablet (cùng 1 khung)
+        camera.onVideo = { sb in
+            proc.process(sb)
+            enc.encode(sb)
+        }
         // Tắt tiếng = gỡ mic khỏi phiên quay, nên ở đây không cần kiểm tra lại
         camera.onAudio = { sb in aac.append(sb) }
         encoder.onFormat = { v in srv.setVideo(v) }
@@ -116,6 +123,7 @@ final class AppModel: ObservableObject {
         settings = s
         s.save()
         if s.name != old.name { server.rename(s.name) }
+        frames.showClock = s.showClock
         if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio {
             applyAll()
         } else {
@@ -140,6 +148,10 @@ final class AppModel: ObservableObject {
             self.activeSize = r.width > 0 ? "\(r.width)×\(r.height)" : ""
             self.encoder.configure(fps: r.fps > 0 ? r.fps : s.fps, bitrateMbps: s.bitrateMbps)
         }
+    }
+
+    func attachPreview(_ layer: AVSampleBufferDisplayLayer) {
+        frames.setPreview(layer)
     }
 
     func toggleLock() {
@@ -188,5 +200,42 @@ enum NetInfo {
         return result.sorted { a, b in
             (a.0 == "en0" ? 0 : a.0.hasPrefix("bridge") ? 1 : 2) < (b.0 == "en0" ? 0 : b.0.hasPrefix("bridge") ? 1 : 2)
         }.map { $0.1 }
+    }
+}
+
+/// Xử lý từng khung trên hàng đợi hình: chèn giờ rồi đưa lên khung xem trước.
+final class FrameProcessor {
+    private let overlay = TimestampOverlay()
+    private let lock = NSLock()
+    private weak var preview: AVSampleBufferDisplayLayer?
+    private var clockOn = true
+
+    var showClock: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return clockOn }
+        set { lock.lock(); clockOn = newValue; lock.unlock() }
+    }
+
+    func setPreview(_ layer: AVSampleBufferDisplayLayer) {
+        lock.lock()
+        preview = layer
+        lock.unlock()
+    }
+
+    func process(_ sb: CMSampleBuffer) {
+        if showClock, let pb = CMSampleBufferGetImageBuffer(sb) {
+            overlay.apply(to: pb)
+        }
+        lock.lock()
+        let layer = preview
+        lock.unlock()
+        guard let layer else { return }
+        // Hiện ngay, không theo đồng hồ phát
+        if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        if layer.status == .failed { layer.flush() }
+        layer.enqueue(sb)
     }
 }

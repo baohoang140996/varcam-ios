@@ -30,10 +30,14 @@ struct ContentView: View {
                     brand
                     statusPill
                     Spacer()
-                    stats
-                    iconButton(showSettings ? "xmark" : "gearshape.fill") {
-                        withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() }
+                    // Chừa góc trên bên phải cho dòng giờ trong hình
+                    HStack(alignment: .top, spacing: 10) {
+                        stats
+                        iconButton(showSettings ? "xmark" : "gearshape.fill") {
+                            withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() }
+                        }
                     }
+                    .padding(.top, model.settings.showClock ? 40 : 0)
                 }
                 warnings
                 Spacer()
@@ -315,6 +319,9 @@ struct SettingsPanel: View {
                     }
                     toggle("Gửi kèm tiếng mic", model.settings.audio) { v in
                         model.update { $0.audio = v }
+                    }
+                    toggle("Chèn giờ vào góc phải hình (như camera Imou)", model.settings.showClock) { v in
+                        model.update { $0.clock = v }
                     }
                     toggle("Lưới căn khung", model.settings.grid) { v in
                         model.update { $0.grid = v }
