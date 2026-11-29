@@ -398,8 +398,9 @@ struct SettingsPanel: View {
 
     private func lightingHint(_ l: Lighting) -> String {
         switch l {
-        case .mains50: return "Màn trập khoá 1/100 s theo nhịp đèn điện 50 Hz → hình không nháy dưới đèn sân. Dùng được cả ban ngày."
-        case .outdoor: return "Màn trập nhanh 1/500 s, bóng nét nhất. Chỉ dùng dưới nắng — dưới đèn sân sẽ bị nháy hình."
+        case .smart: return "Ưu tiên màn trập rồi mới tới ISO. Dưới đèn sân giữ 1/100 s (không nháy); trời sáng thì tự thử màn trập nhanh 1/1000–1/250 s, đo thấy nháy hình là về ngay 1/100 s."
+        case .mains50: return "Màn trập khoá 1/100 s theo nhịp đèn điện 50 Hz → không nháy dưới mọi loại đèn sân. ISO tự chỉnh."
+        case .outdoor: return "Màn trập nhanh 1/1000 → 1/250 s, bóng nét nhất, ISO tự chỉnh. Chỉ dùng dưới nắng — dưới đèn sân có thể nháy hình."
         case .auto: return "iPhone tự chỉnh hoàn toàn. Bóng bay nhanh có thể bị nhoè."
         }
     }

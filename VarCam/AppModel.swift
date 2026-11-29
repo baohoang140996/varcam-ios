@@ -283,6 +283,8 @@ final class AppModel: ObservableObject {
             "lensLabels": lenses.map { $0.label },
             "audio": s.audio,
             "lighting": s.light.rawValue,
+            "shutter": camera.shutterLabel,
+            "iso": camera.currentISO,
             "clock": s.showClock,
             "rotate180": s.rotated,
             "grid": s.grid,

@@ -22,20 +22,23 @@ enum Lens: String, Codable, CaseIterable {
     }
 }
 
-/// Ánh sáng sân → cách đặt màn trập.
+/// Ánh sáng sân → cách đặt màn trập. Mọi chế độ (trừ "iPhone tự chỉnh") đều ƯU TIÊN MÀN TRẬP rồi mới tới ISO.
 enum Lighting: String, Codable, CaseIterable {
-    /// Nắng / trời sáng: màn trập nhanh tối đa 1/500 s, bóng không nhoè.
-    case outdoor
+    /// Mặc định: 1/100 s không nháy; đủ sáng thì thử màn trập nhanh, đo thấy nháy → về 1/100 s.
+    case smart
     /// Đèn sân (điện 50 Hz ở Việt Nam): màn trập khoá đúng 1/100 s → không nháy hình.
     case mains50
+    /// Nắng / trời sáng: màn trập nhanh 1/1000 → 1/250 s, bóng không nhoè.
+    case outdoor
     /// Để iPhone tự chỉnh hoàn toàn.
     case auto
 
     var label: String {
         switch self {
-        case .outdoor: return "Ngoài trời"
+        case .smart: return "Thông minh"
         case .mains50: return "Đèn sân"
-        case .auto: return "Tự động"
+        case .outdoor: return "Ngoài trời"
+        case .auto: return "iPhone tự chỉnh"
         }
     }
 }
@@ -78,7 +81,7 @@ struct StreamSettings: Codable, Equatable {
     /// Ánh sáng sân (để trống = Đèn sân 50 Hz: an toàn cả ban ngày lẫn buổi tối).
     var lighting: Lighting? = nil
 
-    var light: Lighting { lighting ?? .mains50 }
+    var light: Lighting { lighting ?? .smart }
     /// Mã PIN 4 số để tablet được điều khiển iPhone này.
     var controlPin: String? = nil
     /// Xoay hình 180° (để trống = không xoay).

@@ -145,7 +145,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // MARK: - Ánh sáng / màn trập (chống nháy đèn)
 
-    private var lighting: Lighting = .mains50
+    private var lighting: Lighting = .smart
     /// Người dùng đã bấm "Khoá nét & sáng".
     private var aeLocked = false
     private var aeTimer: DispatchSourceTimer?
@@ -153,9 +153,31 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var flickerCycles = 1
     private static let flickerPeriod = 1.0 / 100.0   // đèn điện 50 Hz nháy 100 lần/giây
 
+    // ---- Ưu tiên màn trập ----
+    /// Bậc màn trập nhanh (chỉ dùng khi KHÔNG có đèn nháy: nắng, LED không nháy).
+    private static let ladder: [Double] = [1.0 / 1000, 1.0 / 500, 1.0 / 250]
+    /// -1 = chế độ chống nháy (bội số 1/100 s); 0… = đang dùng bậc màn trập nhanh.
+    private var fastIdx = -1
+    private var brightSince: Date?
+    private var probeStarted: Date?
+    private var probeBlockedUntil = Date.distantPast
+    private var probeBackoff: TimeInterval = 600
+    private let flicker = FlickerDetector()
+    /// Màn trập đang dùng (để báo lên tablet). Ghi trên hàng đợi camera, đọc từ main → khoá.
+    private let infoLock = NSLock()
+    private var _shutterLabel = "—"
+    private(set) var shutterLabel: String {
+        get { infoLock.lock(); defer { infoLock.unlock() }; return _shutterLabel }
+        set { infoLock.lock(); _shutterLabel = newValue; infoLock.unlock() }
+    }
+    /// ISO hiện tại (đọc nhanh, không cần chính xác tuyệt đối).
+    var currentISO: Int { Int(device?.iso ?? 0) }
+
     func setLighting(_ l: Lighting) {
         sessionQueue.async {
             self.lighting = l
+            self.probeBackoff = 600
+            self.probeBlockedUntil = .distantPast
             guard let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
             self.applyLighting(dev)
             dev.unlockForConfiguration()
@@ -190,18 +212,29 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         stopAeLoop()
         // activeMaxExposureDuration chỉ đặt được ở chế độ tự động
         if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+        dev.activeMaxExposureDuration = .invalid
+        fastIdx = -1
+        probeStarted = nil
+        brightSince = nil
+        flicker.setMode(.off)
         switch lighting {
         case .auto:
-            dev.activeMaxExposureDuration = .invalid
-        case .outdoor:
-            dev.activeMaxExposureDuration = clampDuration(dev, CMTime(value: 1, timescale: 500))
-        case .mains50:
-            dev.activeMaxExposureDuration = .invalid
+            shutterLabel = "Tự động"
+        case .smart, .mains50, .outdoor:
             guard dev.isExposureModeSupported(.custom) else { break }
             let cur = CMTimeGetSeconds(dev.exposureDuration)
-            let d = flickerFreeDuration(dev, cycles: 1)
+            let d: CMTime
+            if lighting == .outdoor {
+                fastIdx = 0
+                d = clampDuration(dev, CMTime(seconds: Self.ladder[0], preferredTimescale: 1_000_000))
+            } else {
+                d = flickerFreeDuration(dev, cycles: 1)
+                // Thông minh: ghi "ảnh chuẩn" ở 1/100 s để sau này thử màn trập nhanh có cái so sánh
+                if lighting == .smart { flicker.setMode(.reference) }
+            }
             let iso = clampISO(dev, dev.iso * Float(cur / max(CMTimeGetSeconds(d), 1e-4)))
             dev.setExposureModeCustom(duration: d, iso: iso, completionHandler: nil)
+            shutterLabel = Self.label(CMTimeGetSeconds(d))
             if !aeLocked { startAeLoop() }
             return
         }
@@ -223,25 +256,93 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         aeTimer = nil
     }
 
+    /// Vòng tự chỉnh sáng ƯU TIÊN MÀN TRẬP: giữ màn trập nhanh nhất có thể, chỉnh ISO trước;
+    /// ISO quá cao mới chậm màn trập lại. Ở chế độ Thông minh, chỉ dùng màn trập nhanh hơn 1/100 s khi đo thấy
+    /// hình KHÔNG nháy; thấy nháy → về ngay 1/100 s (đúng nhịp đèn 50 Hz).
     private func aeStep() {
-        guard lighting == .mains50, !aeLocked, let dev = device, dev.exposureMode == .custom else { return }
+        guard lighting != .auto, !aeLocked, let dev = device, dev.exposureMode == .custom else { return }
+        let now = Date()
         let off = dev.exposureTargetOffset   // EV: dương = sáng quá, âm = tối quá
-        guard off.isFinite, abs(off) > 0.12 else { return }
         let minISO = dev.activeFormat.minISO, maxISO = dev.activeFormat.maxISO
-        var iso = dev.iso * powf(2, -off * 0.7)
-        var cycles = flickerCycles
-        if iso > maxISO {
-            cycles += 1           // tối quá: phơi lâu hơn 1 chu kỳ (vẫn không nháy)
-        } else if iso < minISO * 1.5 && cycles > 1 {
-            cycles -= 1           // sáng lại: quay về phơi ngắn cho bóng đỡ nhoè
-        }
+        // Trần ISO trước khi phải chậm màn trập (iPhone vẫn đẹp tới khoảng ISO 1600)
+        let isoCeil = min(maxISO * 0.6, 1600)
+        var iso = dev.iso
+        let adjust = off.isFinite && abs(off) > 0.12
+        if adjust { iso *= powf(2, -off * 0.7) }
         let oldD = CMTimeGetSeconds(dev.exposureDuration)
-        let d = flickerFreeDuration(dev, cycles: cycles)
-        iso *= Float(oldD / max(CMTimeGetSeconds(d), 1e-4))
+        var d = oldD
+
+        if fastIdx >= 0 {
+            if lighting == .smart && flicker.flickering {
+                // Đèn nháy → về chế độ chống nháy, chờ lâu hơn mới thử lại
+                fastIdx = -1
+                probeStarted = nil
+                probeBlockedUntil = now.addingTimeInterval(probeBackoff)
+                probeBackoff = min(probeBackoff * 2, 7200)
+                flicker.setMode(.reference)
+                d = CMTimeGetSeconds(flickerFreeDuration(dev, cycles: 1))
+            } else {
+                if let ps = probeStarted, now.timeIntervalSince(ps) > 3 {
+                    probeStarted = nil        // thử thành công: không nháy
+                    probeBackoff = 600
+                }
+                if iso > isoCeil {
+                    if fastIdx < Self.ladder.count - 1 {
+                        fastIdx += 1
+                    } else if lighting == .smart {
+                        // Tối quá cho màn trập nhanh → về 1/100 s (không nháy)
+                        fastIdx = -1
+                        flicker.setMode(.reference)
+                    }
+                } else if fastIdx > 0 && iso * Float(Self.ladder[fastIdx] / Self.ladder[fastIdx - 1]) < isoCeil * 0.6 {
+                    fastIdx -= 1             // đủ sáng → màn trập nhanh hơn
+                }
+                d = fastIdx >= 0 ? Self.ladder[fastIdx] : CMTimeGetSeconds(flickerFreeDuration(dev, cycles: 1))
+            }
+        } else {
+            var cycles = flickerCycles
+            if iso > maxISO {
+                cycles += 1           // tối quá: phơi lâu hơn 1 chu kỳ (vẫn không nháy)
+            } else if iso < minISO * 1.5 && cycles > 1 {
+                cycles -= 1           // sáng lại: quay về phơi ngắn cho bóng đỡ nhoè
+            }
+            d = CMTimeGetSeconds(flickerFreeDuration(dev, cycles: cycles))
+            // Thông minh: đủ sáng cho 1/500 s mà ISO vẫn thấp → thử màn trập nhanh (nắng / LED không nháy)
+            if lighting == .smart && cycles == 1 && now >= probeBlockedUntil && flicker.hasReference {
+                let base = d
+                let isoAt = { (sh: Double) -> Float in iso * Float(base / sh) }
+                if isoAt(Self.ladder[1]) <= isoCeil * 0.7 {
+                    if brightSince == nil { brightSince = now }
+                    if let b = brightSince, now.timeIntervalSince(b) > 3 {
+                        brightSince = nil
+                        fastIdx = Self.ladder.firstIndex { isoAt($0) <= isoCeil * 0.7 } ?? (Self.ladder.count - 1)
+                        probeStarted = now
+                        flicker.setMode(.watch, probeSeconds: 3)
+                        d = Self.ladder[fastIdx]
+                    }
+                } else {
+                    brightSince = nil
+                }
+            }
+        }
+
+        let changed = abs(d - oldD) > 1e-5
+        guard adjust || changed else { return }
+        iso *= Float(oldD / max(d, 1e-5))
         iso = clampISO(dev, iso)
         guard (try? dev.lockForConfiguration()) != nil else { return }
-        dev.setExposureModeCustom(duration: d, iso: iso, completionHandler: nil)
+        dev.setExposureModeCustom(duration: clampDuration(dev, CMTime(seconds: d, preferredTimescale: 1_000_000)),
+                                  iso: iso, completionHandler: nil)
         dev.unlockForConfiguration()
+        if changed {
+            flicker.exposureChanged()
+            shutterLabel = Self.label(d)
+        }
+    }
+
+    private static func label(_ d: Double) -> String {
+        guard d > 0 else { return "—" }
+        return "1/" + String(Int((1 / d).rounded())) + " s"
     }
 
     /// Hướng hình theo hướng cầm máy (ngang trái / ngang phải).
@@ -287,8 +388,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if locked {
                 if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
                 if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
-                if self.lighting == .mains50 && dev.exposureMode == .custom {
-                    self.stopAeLoop()   // giữ nguyên màn trập 1/100 s + ISO hiện tại
+                if self.lighting != .auto && dev.exposureMode == .custom {
+                    self.stopAeLoop()   // giữ nguyên màn trập + ISO hiện tại
                 } else if dev.isExposureModeSupported(.locked) {
                     dev.exposureMode = .locked
                 }
@@ -324,8 +425,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             }
             if dev.isExposurePointOfInterestSupported {
                 dev.exposurePointOfInterest = p
-                // Chế độ đèn sân: giữ màn trập chống nháy, chỉ đổi điểm đo sáng
-                if self.lighting != .mains50, dev.isExposureModeSupported(.continuousAutoExposure) {
+                // Ưu tiên màn trập: giữ nguyên màn trập, chỉ đổi điểm đo sáng (vòng ISO tự theo điểm mới)
+                if self.lighting == .auto, dev.isExposureModeSupported(.continuousAutoExposure) {
                     dev.exposureMode = .continuousAutoExposure
                 }
             }
@@ -355,6 +456,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOut {
+            // Đo nháy trước khi chèn giờ vào hình
+            if flicker.active, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) { flicker.feed(pb) }
             onVideo?(sampleBuffer)
         } else {
             onAudio?(sampleBuffer)
