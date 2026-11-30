@@ -163,6 +163,24 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var probeBlockedUntil = Date.distantPast
     private var probeBackoff: TimeInterval = 600
     private let flicker = FlickerDetector()
+    // ---- Chống cháy sáng ----
+    private let highlight = HighlightMeter()
+    /// Bù sáng hiện tại (EV, ≤ 0): âm = đang hạ sáng để giữ chi tiết vùng sáng.
+    private var evBias: Float = 0
+    /// Bù sáng hiện tại để báo lên tablet.
+    var highlightBias: Float { infoLock.lock(); defer { infoLock.unlock() }; return _evBiasShown }
+    private var _evBiasShown: Float = 0
+
+    /// Cập nhật bù sáng theo lượng điểm cháy (gọi mỗi 0,2 s). Chỉ hạ khi thật sự cháy, hết cháy thì trả lại.
+    private func updateHighlightBias() {
+        let c = highlight.clipped
+        if c > 0.015 {
+            evBias = max(evBias - (c > 0.05 ? 0.25 : 0.12), -1.5)
+        } else if c < 0.004 {
+            evBias = min(evBias + 0.06, 0)
+        }
+        infoLock.lock(); _evBiasShown = evBias; infoLock.unlock()
+    }
     /// Màn trập đang dùng (để báo lên tablet). Ghi trên hàng đợi camera, đọc từ main → khoá.
     private let infoLock = NSLock()
     private var _shutterLabel = "—"
@@ -213,6 +231,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         // activeMaxExposureDuration chỉ đặt được ở chế độ tự động
         if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
         dev.activeMaxExposureDuration = .invalid
+        // Video HDR chỉ dùng khi iPhone tự chỉnh sáng (chế độ màn trập cố định không hỗ trợ)
+        if dev.activeFormat.isVideoHDRSupported {
+            dev.automaticallyAdjustsVideoHDREnabled = false
+            dev.isVideoHDREnabled = lighting == .auto
+        }
+        // Bù sáng của iPhone chỉ dùng ở chế độ tự chỉnh; chế độ màn trập cố định tự bù bằng ISO
+        if lighting != .auto { dev.setExposureTargetBias(0, completionHandler: nil) }
         fastIdx = -1
         probeStarted = nil
         brightSince = nil
@@ -220,6 +245,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         switch lighting {
         case .auto:
             shutterLabel = "Tự động"
+            if !aeLocked { startAeLoop() }
         case .smart, .mains50, .outdoor:
             guard dev.isExposureModeSupported(.custom) else { break }
             let cur = CMTimeGetSeconds(dev.exposureDuration)
@@ -260,15 +286,28 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     /// ISO quá cao mới chậm màn trập lại. Ở chế độ Thông minh, chỉ dùng màn trập nhanh hơn 1/100 s khi đo thấy
     /// hình KHÔNG nháy; thấy nháy → về ngay 1/100 s (đúng nhịp đèn 50 Hz).
     private func aeStep() {
-        guard lighting != .auto, !aeLocked, let dev = device, dev.exposureMode == .custom else { return }
+        guard !aeLocked, let dev = device else { return }
+        updateHighlightBias()
+        if lighting == .auto {
+            // iPhone tự chỉnh: chỉ đặt bù sáng (chống cháy), phần còn lại để iPhone lo
+            let b = max(min(evBias, dev.maxExposureTargetBias), dev.minExposureTargetBias)
+            if abs(dev.exposureTargetBias - b) > 0.05, (try? dev.lockForConfiguration()) != nil {
+                dev.setExposureTargetBias(b, completionHandler: nil)
+                dev.unlockForConfiguration()
+            }
+            return
+        }
+        guard dev.exposureMode == .custom else { return }
         let now = Date()
         let off = dev.exposureTargetOffset   // EV: dương = sáng quá, âm = tối quá
         let minISO = dev.activeFormat.minISO, maxISO = dev.activeFormat.maxISO
         // Trần ISO trước khi phải chậm màn trập (iPhone vẫn đẹp tới khoảng ISO 1600)
         let isoCeil = min(maxISO * 0.6, 1600)
         var iso = dev.iso
-        let adjust = off.isFinite && abs(off) > 0.12
-        if adjust { iso *= powf(2, -off * 0.7) }
+        // Nhắm tới mức sáng chuẩn + bù chống cháy (evBias ≤ 0): chỉ đổi ISO, màn trập giữ nguyên
+        let err = off - evBias
+        let adjust = off.isFinite && abs(err) > 0.12
+        if adjust { iso *= powf(2, -err * 0.7) }
         let oldD = CMTimeGetSeconds(dev.exposureDuration)
         var d = oldD
 
@@ -457,7 +496,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOut {
             // Đo nháy trước khi chèn giờ vào hình
-            if flicker.active, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) { flicker.feed(pb) }
+            if let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
+                if flicker.active { flicker.feed(pb) }
+                highlight.feed(pb)
+            }
             onVideo?(sampleBuffer)
         } else {
             onAudio?(sampleBuffer)

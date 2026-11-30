@@ -285,6 +285,7 @@ final class AppModel: ObservableObject {
             "lighting": s.light.rawValue,
             "shutter": camera.shutterLabel,
             "iso": camera.currentISO,
+            "evBias": Double(camera.highlightBias),
             "clock": s.showClock,
             "rotate180": s.rotated,
             "grid": s.grid,
