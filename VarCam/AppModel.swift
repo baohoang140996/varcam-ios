@@ -63,12 +63,8 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self?.hasAudio = true }
         }
         aac.onPacket = { bytes, ts in srv.pushAudio(bytes, ts: ts) }
-        // Mã PIN điều khiển từ tablet: tạo 1 lần, lưu lại
-        if settings.controlPin == nil {
-            settings.controlPin = String(format: "%04d", Int.random(in: 0...9999))
-            settings.save()
-        }
-        control.pinProvider = { [weak self] in self?.settings.controlPin ?? "" }
+        // Không dùng mã PIN: tablet trong cùng mạng Wi-Fi điều khiển thẳng (theo yêu cầu người dùng)
+        control.pinProvider = { "" }
         control.handler = { [weak self] m, p, body in
             self?.handleControl(method: m, path: p, body: body) ?? (503, [:])
         }

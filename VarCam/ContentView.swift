@@ -163,8 +163,8 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 Text(model.settings.name)
                     .font(.system(size: 15, weight: .semibold)).foregroundColor(.varText)
-                Text("Mã điều khiển: \(model.pin)")
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                Text("Tablet điều khiển được")
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.varGoldDark)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Color.varGold))

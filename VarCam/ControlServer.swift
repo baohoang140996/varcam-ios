@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Kênh điều khiển từ tablet (app VAR Pickleball): HTTP + JSON trên cổng 8555, chỉ trong mạng nội bộ.
-/// Mọi yêu cầu phải kèm mã PIN (header "X-VarCam-Pin") đang hiện trên màn hình iPhone.
+/// Nếu pinProvider trả mã khác rỗng thì yêu cầu phải kèm header "X-VarCam-Pin"; mã rỗng = không cần mã.
 ///
 ///   GET  /status            → trạng thái + cấu hình hiện tại
 ///   POST /settings  {…}     → đổi cấu hình (độ phân giải, fps, bitrate, ống kính, ánh sáng, tiếng, giờ, xoay…)
