@@ -464,6 +464,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    /// Như focusAndLock nhưng toạ độ theo HÌNH ĐÃ GỬI ĐI (tablet chạm và giữ).
+    func focusAndLock(atFrameX u: CGFloat, y v: CGFloat, done: @escaping () -> Void) {
+        sessionQueue.async {
+            let left = (self.orientation == .landscapeLeft) != self.flipped
+            let p = left ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
+            self.applyFocus(p, oneShot: true)
+            self.waitFocusThenLock(tries: 0, done: done)
+        }
+    }
+
     private func waitFocusThenLock(tries: Int, done: @escaping () -> Void) {
         if let dev = device, dev.isAdjustingFocus || dev.isAdjustingExposure, tries < 15 {
             sessionQueue.asyncAfter(deadline: .now() + 0.1) { self.waitFocusThenLock(tries: tries + 1, done: done) }

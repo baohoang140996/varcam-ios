@@ -253,6 +253,16 @@ final class AppModel: ObservableObject {
                 camera.setLocked(false)
             }
             camera.focus(atFrameX: CGFloat(min(max(x, 0), 1)), y: CGFloat(min(max(y, 0), 1)))
+        case "focusLock":
+            // Tablet chạm và giữ vào hình: lấy nét + sáng tại điểm đó rồi khoá AE/AF
+            guard let x = num(b["x"]), let y = num(b["y"]) else { return }
+            if locked {
+                locked = false
+                camera.setLocked(false)
+            }
+            camera.focusAndLock(atFrameX: CGFloat(min(max(x, 0), 1)), y: CGFloat(min(max(y, 0), 1))) { [weak self] in
+                self?.locked = true
+            }
         case "lock":
             let v = (b["value"] as? Bool) ?? !locked
             if v != locked { toggleLock() }
