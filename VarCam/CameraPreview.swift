@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Khung xem trước: hiện ĐÚNG khung hình gửi sang tablet (đã chèn giờ), không phải hình thô.
-/// Chạm = lấy nét/đo sáng chỗ đó, chụm 2 ngón = zoom.
+/// Chạm = lấy nét/đo sáng chỗ đó, chạm và giữ = khoá AE/AF, chụm 2 ngón = zoom.
 struct CameraPreview: UIViewRepresentable {
     let model: AppModel
 
@@ -18,6 +18,9 @@ struct CameraPreview: UIViewRepresentable {
         c.view = v
         v.addGestureRecognizer(UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:))))
         v.addGestureRecognizer(UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:))))
+        let hold = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.hold(_:)))
+        hold.minimumPressDuration = 0.6
+        v.addGestureRecognizer(hold)
         v.onOrientation = { o in c.model.camera.setOrientation(o) }
         return v
     }
@@ -37,6 +40,18 @@ struct CameraPreview: UIViewRepresentable {
             guard let dp = v.devicePoint(for: p, flipped: model.settings.rotated) else { return }
             model.focus(at: dp)
             v.showFocus(at: p)
+            v.hideLock()
+        }
+
+        /// Chạm và giữ = lấy nét + sáng tại điểm đó rồi khoá (giống camera iPhone).
+        @objc func hold(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let v = view else { return }
+            let p = g.location(in: v)
+            guard let dp = v.devicePoint(for: p, flipped: model.settings.rotated) else { return }
+            v.showFocus(at: p, holding: true)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            model.focusAndLock(at: dp)
+            v.showLock()
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
@@ -104,11 +119,49 @@ final class PreviewView: UIView {
         return left ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
     }
 
-    func showFocus(at p: CGPoint) {
+    func showFocus(at p: CGPoint, holding: Bool = false) {
+        focusRing.layer.removeAllAnimations()
         focusRing.frame = CGRect(x: p.x - 40, y: p.y - 40, width: 80, height: 80)
         focusRing.alpha = 1
         focusRing.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
         UIView.animate(withDuration: 0.25) { self.focusRing.transform = .identity }
-        UIView.animate(withDuration: 0.4, delay: 1.0, options: []) { self.focusRing.alpha = 0 }
+        if holding {
+            // Nháy 2 lần như camera iPhone khi khoá
+            // Nháy 1 lần báo đã khoá, giữ khung lâu hơn
+            UIView.animate(withDuration: 0.15, delay: 0.25, options: [.autoreverse]) {
+                self.focusRing.alpha = 0.3
+            } completion: { _ in
+                self.focusRing.alpha = 1
+                UIView.animate(withDuration: 0.4, delay: 1.6, options: []) { self.focusRing.alpha = 0 }
+            }
+        } else {
+            UIView.animate(withDuration: 0.4, delay: 1.0, options: []) { self.focusRing.alpha = 0 }
+        }
+    }
+
+    private lazy var lockLabel: UILabel = {
+        let l = UILabel()
+        l.text = "  KHOÁ AE/AF  "
+        l.font = .systemFont(ofSize: 14, weight: .bold)
+        l.textColor = UIColor(red: 0.12, green: 0.09, blue: 0.02, alpha: 1)
+        l.backgroundColor = UIColor(red: 0.957, green: 0.718, blue: 0.251, alpha: 1)
+        l.layer.cornerRadius = 6
+        l.layer.masksToBounds = true
+        l.alpha = 0
+        l.isUserInteractionEnabled = false
+        addSubview(l)
+        return l
+    }()
+
+    func showLock() {
+        lockLabel.sizeToFit()
+        lockLabel.center = CGPoint(x: bounds.midX, y: bounds.minY + 34)
+        UIView.animate(withDuration: 0.2) { self.lockLabel.alpha = 1 }
+        UIView.animate(withDuration: 0.5, delay: 3.0, options: []) { self.lockLabel.alpha = 0 }
+    }
+
+    func hideLock() {
+        lockLabel.layer.removeAllAnimations()
+        lockLabel.alpha = 0
     }
 }

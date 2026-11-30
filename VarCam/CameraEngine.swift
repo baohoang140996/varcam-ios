@@ -446,21 +446,65 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         sessionQueue.async {
             let left = (self.orientation == .landscapeLeft) != self.flipped
             let p = left ? CGPoint(x: 1 - u, y: 1 - v) : CGPoint(x: u, y: v)
-            self.applyFocus(p)
+            self.applyFocus(p, oneShot: true)
         }
     }
 
-    /// Lấy nét + đo sáng tại điểm chạm (toạ độ camera 0…1).
+    /// Lấy nét + đo sáng tại điểm chạm (toạ độ camera 0…1) — giống camera iPhone:
+    /// lấy nét 1 lần đúng chỗ chạm và giữ nguyên; khi khung cảnh đổi nhiều thì tự quay về lấy nét liên tục.
     func focus(at p: CGPoint) {
-        sessionQueue.async { self.applyFocus(p) }
+        sessionQueue.async { self.applyFocus(p, oneShot: true) }
     }
 
-    private func applyFocus(_ p: CGPoint) {
+    /// Chạm và giữ: lấy nét + đo sáng tại điểm đó rồi KHOÁ (AE/AF lock). [done] chạy trên main khi đã khoá.
+    func focusAndLock(at p: CGPoint, done: @escaping () -> Void) {
+        sessionQueue.async {
+            self.applyFocus(p, oneShot: true)
+            self.waitFocusThenLock(tries: 0, done: done)
+        }
+    }
+
+    private func waitFocusThenLock(tries: Int, done: @escaping () -> Void) {
+        if let dev = device, dev.isAdjustingFocus || dev.isAdjustingExposure, tries < 15 {
+            sessionQueue.asyncAfter(deadline: .now() + 0.1) { self.waitFocusThenLock(tries: tries + 1, done: done) }
+            return
+        }
+        setLocked(true)
+        DispatchQueue.main.async(execute: done)
+    }
+
+    private var subjectObserver: NSObjectProtocol?
+
+    /// Khung cảnh đổi nhiều (máy bị xê dịch) → bỏ điểm chạm, quay lại lấy nét liên tục ở giữa.
+    private func watchSubjectArea(_ dev: AVCaptureDevice) {
+        guard subjectObserver == nil else { return }
+        subjectObserver = NotificationCenter.default.addObserver(
+            forName: .AVCaptureDeviceSubjectAreaDidChange, object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.sessionQueue.async {
+                guard !self.aeLocked, let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+                let c = CGPoint(x: 0.5, y: 0.5)
+                if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = c }
+                if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+                if d.isExposurePointOfInterestSupported { d.exposurePointOfInterest = c }
+                d.isSubjectAreaChangeMonitoringEnabled = false
+                d.unlockForConfiguration()
+            }
+        }
+    }
+
+    private func applyFocus(_ p: CGPoint, oneShot: Bool = false) {
         do {
             guard let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
             if dev.isFocusPointOfInterestSupported {
                 dev.focusPointOfInterest = p
-                if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+                if oneShot, dev.isFocusModeSupported(.autoFocus) {
+                    dev.focusMode = .autoFocus
+                    watchSubjectArea(dev)
+                    dev.isSubjectAreaChangeMonitoringEnabled = true
+                } else if dev.isFocusModeSupported(.continuousAutoFocus) {
+                    dev.focusMode = .continuousAutoFocus
+                }
             }
             if dev.isExposurePointOfInterestSupported {
                 dev.exposurePointOfInterest = p

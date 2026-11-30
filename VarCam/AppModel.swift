@@ -200,6 +200,11 @@ final class AppModel: ObservableObject {
         camera.focus(at: p)
     }
 
+    /// Chạm và giữ trên màn hình: lấy nét + sáng tại điểm đó rồi khoá (như "KHOÁ AE/AF" của camera iPhone).
+    func focusAndLock(at p: CGPoint) {
+        camera.focusAndLock(at: p) { [weak self] in self?.locked = true }
+    }
+
     var pin: String { settings.controlPin ?? "" }
 
     // MARK: - Điều khiển từ tablet
