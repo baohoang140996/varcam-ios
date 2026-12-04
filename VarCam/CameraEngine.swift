@@ -206,6 +206,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         var v = d
         if CMTimeCompare(v, dev.activeFormat.minExposureDuration) < 0 { v = dev.activeFormat.minExposureDuration }
         if CMTimeCompare(v, dev.activeFormat.maxExposureDuration) > 0 { v = dev.activeFormat.maxExposureDuration }
+        // Màn trập không được dài hơn 1 khung (120 khung/giây → tối đa 1/120 s)
+        if dev.activeVideoMinFrameDuration.isValid, CMTimeCompare(v, dev.activeVideoMinFrameDuration) > 0 { v = dev.activeVideoMinFrameDuration }
         return v
     }
 

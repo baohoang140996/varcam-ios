@@ -233,7 +233,7 @@ final class AppModel: ObservableObject {
     private func applyRemote(_ b: [String: Any]) {
         update { s in
             if let r = b["resolution"] as? String, let v = Resolution(rawValue: r) { s.resolution = v }
-            if let f = num(b["fps"]).map({ Int($0) }), f == 30 || f == 60 { s.fps = f }
+            if let f = num(b["fps"]).map({ Int($0) }), [30, 60, 120].contains(f) { s.fps = f }
             if let m = num(b["bitrateMbps"]).map({ Int($0) }), (2...50).contains(m) { s.bitrateMbps = m }
             if let l = b["lens"] as? String, let v = Lens(rawValue: l), lenses.contains(v) { s.lens = v }
             if let a = b["audio"] as? Bool { s.audio = a }

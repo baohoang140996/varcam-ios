@@ -346,10 +346,10 @@ struct SettingsPanel: View {
                 }
 
                 section("KHUNG / GIÂY") {
-                    segmented([30, 60], selected: model.settings.fps, label: { "\($0)" }) { f in
+                    segmented([30, 60, 120], selected: model.settings.fps, label: { "\($0)" }) { f in
                         model.update { $0.fps = f }
                     }
-                    hint("60 khung/giây giúp tua chậm VAR rõ hơn. Máy nóng thì hạ về 30.")
+                    hint("60 khung/giây giúp tua chậm VAR rõ hơn; 120 khung/giây xem chậm mượt nhất (thường chỉ có ở 1080p/720p, máy không hỗ trợ sẽ tự hạ). 120 khung/giây dưới đèn sân có thể nháy sáng. Máy nóng thì hạ về 30.")
                 }
 
                 section("CHẤT LƯỢNG (BITRATE)") {
