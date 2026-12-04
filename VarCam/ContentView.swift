@@ -339,17 +339,17 @@ struct SettingsPanel: View {
                 }
 
                 section("ĐỘ PHÂN GIẢI") {
-                    segmented(Resolution.allCases, selected: model.settings.resolution, label: { $0.label }) { r in
+                    segmented(Resolution.allCases.filter { model.caps[$0] != nil }, selected: model.settings.resolution, label: { $0.label }) { r in
                         model.update { $0.resolution = r }
                     }
-                    hint("4K nét nhất khi phóng to VAR nhưng máy nóng và tablet giải mã nặng hơn — 4K 60 khung/giây cần iPhone 11 trở lên.")
+                    hint("Chỉ hiện độ phân giải máy này quay được. 4K nét nhất khi phóng to VAR nhưng máy nóng và tablet giải mã nặng hơn.")
                 }
 
                 section("KHUNG / GIÂY") {
-                    segmented([30, 60, 120], selected: model.settings.fps, label: { "\($0)" }) { f in
+                    segmented(model.caps[model.settings.resolution] ?? [30, 60], selected: model.settings.fps, label: { "\($0)" }) { f in
                         model.update { $0.fps = f }
                     }
-                    hint("60 khung/giây giúp tua chậm VAR rõ hơn; 120 khung/giây xem chậm mượt nhất (thường chỉ có ở 1080p/720p, máy không hỗ trợ sẽ tự hạ). 120 khung/giây dưới đèn sân có thể nháy sáng. Máy nóng thì hạ về 30.")
+                    hint("Chỉ hiện mức máy này quay được ở độ phân giải đã chọn. Check VAR trên tablet chạy đúng số khung/giây này: 120 xem chậm mượt nhất (dưới đèn sân có thể nháy sáng), 60 cân bằng. Máy nóng thì hạ về 30.")
                 }
 
                 section("CHẤT LƯỢNG (BITRATE)") {

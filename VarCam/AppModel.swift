@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
         settings = StreamSettings.load()
         lenses = CameraEngine.availableLenses()
         if !lenses.contains(settings.lens) { settings.lens = .wide }
+        settings = Self.fitCaps(settings)
         // Tên mặc định riêng cho từng máy, để 2 iPhone cùng mở VAR Cam không trùng tên trên tablet
         if settings.name == "VAR Cam iPhone", let id = UIDevice.current.identifierForVendor?.uuidString {
             settings.name = "VAR Cam " + String(id.prefix(4))
@@ -147,6 +148,7 @@ final class AppModel: ObservableObject {
         let old = settings
         var s = settings
         change(&s)
+        s = Self.fitCaps(s)
         guard s != old else { return }
         settings = s
         s.save()
@@ -224,6 +226,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Khả năng của ống kính đang chọn (để chỉ hiện lựa chọn máy quay được).
+    var caps: [Resolution: [Int]] { Self.capsCache(settings.lens) }
+    private static var capsStore: [Lens: [Resolution: [Int]]] = [:]
+    static func capsCache(_ l: Lens) -> [Resolution: [Int]] {
+        if let c = capsStore[l] { return c }
+        let c = CameraEngine.capabilities(l)
+        capsStore[l] = c
+        return c
+    }
+
+    /// Đưa độ phân giải / khung giây về mức máy quay được (gần nhất, không vượt quá mức đã chọn nếu có thể).
+    static func fitCaps(_ s: StreamSettings) -> StreamSettings {
+        var s = s
+        let c = capsCache(s.lens)
+        guard !c.isEmpty else { return s }
+        if c[s.resolution] == nil {
+            let order = Resolution.allCases
+            let i = order.firstIndex(of: s.resolution) ?? 0
+            s.resolution = order[..<i].reversed().first { c[$0] != nil } ?? order.first { c[$0] != nil } ?? s.resolution
+        }
+        let fpsList = c[s.resolution] ?? [30]
+        if !fpsList.contains(s.fps) { s.fps = fpsList.filter { $0 <= s.fps }.max() ?? fpsList.min() ?? 30 }
+        return s
+    }
+
     private func num(_ v: Any?) -> Double? {
         if let n = v as? NSNumber { return n.doubleValue }
         if let s = v as? String { return Double(s) }
@@ -291,6 +318,7 @@ final class AppModel: ObservableObject {
             "bitrateMbps": s.bitrateMbps,
             "lens": s.lens.rawValue,
             "lenses": lenses.map { $0.rawValue },
+            "caps": Dictionary(uniqueKeysWithValues: caps.map { ($0.key.rawValue, $0.value) }),
             "lensLabels": lenses.map { $0.label },
             "audio": s.audio,
             "lighting": s.light.rawValue,

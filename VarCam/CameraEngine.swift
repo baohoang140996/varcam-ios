@@ -21,6 +21,23 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     var onVideo: ((CMSampleBuffer) -> Void)?
     var onAudio: ((CMSampleBuffer) -> Void)?
 
+    /// Độ phân giải → các mức khung/giây (30/60/120) mà ống kính này quay được.
+    static func capabilities(_ lens: Lens) -> [Resolution: [Int]] {
+        guard let dev = AVCaptureDevice.default(lens.deviceType, for: .video, position: .back) else { return [:] }
+        var out: [Resolution: [Int]] = [:]
+        for r in Resolution.allCases {
+            let (w, h) = r.size
+            let maxFps = dev.formats.filter {
+                let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+                return Int(d.width) == w && Int(d.height) == h &&
+                    CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            }.flatMap { $0.videoSupportedFrameRateRanges.map { $0.maxFrameRate } }.max() ?? 0
+            let list = [30, 60, 120].filter { Double($0) <= maxFps + 0.01 }
+            if !list.isEmpty { out[r] = list }
+        }
+        return out
+    }
+
     static func availableLenses() -> [Lens] {
         Lens.allCases.filter { AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
     }
