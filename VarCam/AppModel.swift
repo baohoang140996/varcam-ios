@@ -132,8 +132,28 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Lúc áp dụng cấu hình gần nhất / số giây liên tiếp chạy không nổi.
+    private var appliedAt = Date()
+    private var weakTicks = 0
+    private var notice: String?
+
     private func tick() {
         fps = encoder.takeFrameCount()
+        // Máy không chạy nổi 4K / 120 khung (hình gần như đứng) → tự hạ về 1080p 60 để không treo
+        let heavy = settings.resolution == .p2160 || settings.fps >= 120
+        if heavy && started && !permissionDenied && Date().timeIntervalSince(appliedAt) > 5 {
+            let target = activeFps > 0 ? activeFps : settings.fps
+            weakTicks = fps < max(8, target / 2) ? weakTicks + 1 : 0
+            if weakTicks >= 4 {
+                weakTicks = 0
+                let from = "\(settings.resolution.label) \(settings.fps) khung/giây"
+                notice = "iPhone này không chạy ổn định \(from) — đã tự hạ về 1080p 60"
+                update { s in
+                    if s.resolution == .p2160 { s.resolution = .p1080 }
+                    s.fps = min(s.fps, 60)
+                }
+            }
+        } else { weakTicks = 0 }
         server.takeSentBytes { [weak self] b in self?.mbps = Double(b) * 8 / 1_000_000 }
         ips = NetInfo.localIPv4()
         let dev = UIDevice.current
@@ -172,9 +192,14 @@ final class AppModel: ObservableObject {
             hasAudio = false
         }
         aac.reset()
+        appliedAt = Date()
+        weakTicks = 0
+        frames.highFps = s.fps > 60
         camera.apply(s) { [weak self] r in
             guard let self else { return }
-            self.cameraError = r.error
+            self.appliedAt = Date()
+            self.cameraError = r.error ?? self.notice
+            self.notice = nil
             self.activeFps = r.fps
             self.activeSize = r.width > 0 ? "\(r.width)×\(r.height)" : ""
             self.encoder.configure(fps: r.fps > 0 ? r.fps : s.fps, bitrateMbps: s.bitrateMbps)
@@ -252,7 +277,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
-    static let build = "2026-12-04b"
+    static let build = "2026-12-04c"
 
     private func num(_ v: Any?) -> Double? {
         if let n = v as? NSNumber { return n.doubleValue }
@@ -390,6 +415,9 @@ final class FrameProcessor {
     private let lock = NSLock()
     private weak var preview: AVSampleBufferDisplayLayer?
     private var clockOn = true
+    private var previewTick = 0
+    /// Đang quay > 60 khung/giây.
+    var highFps = false
 
     var showClock: Bool {
         get { lock.lock(); defer { lock.unlock() }; return clockOn }
@@ -410,6 +438,10 @@ final class FrameProcessor {
         let layer = preview
         lock.unlock()
         guard let layer else { return }
+        // Màn hình iPhone tối đa 60 khung/giây: quay 120 thì chỉ hiện 1/2 khung (đỡ tải, hình gửi đi vẫn đủ 120)
+        let fpsNow = CMTimeGetSeconds(CMSampleBufferGetDuration(sb))
+        previewTick &+= 1
+        if (fpsNow > 0 && fpsNow < 1.0 / 90) || highFps { if previewTick % 2 == 1 { return } }
         // Hiện ngay, không theo đồng hồ phát
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)

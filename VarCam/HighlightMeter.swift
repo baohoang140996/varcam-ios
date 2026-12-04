@@ -17,7 +17,9 @@ final class HighlightMeter {
 
     func feed(_ pb: CVPixelBuffer) {
         counter += 1
-        guard counter % 3 == 0 else { return }
+        // Đo thưa hơn khi hình lớn / nhiều khung (4K, 120 khung) để đỡ tải CPU
+        let big = CVPixelBufferGetWidth(pb) > 2000
+        guard counter % (big ? 8 : 3) == 0 else { return }
         guard CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return }
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard CVPixelBufferGetPlaneCount(pb) >= 1, let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0) else { return }

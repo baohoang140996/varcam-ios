@@ -54,6 +54,10 @@ final class H264Encoder {
     }
 
     /// Số khung đã mã hoá xong từ lần gọi trước.
+    /// Khung đang chờ mã hoá / khung đã bỏ vì không kịp.
+    private var inFlight = 0
+    private(set) var dropped = 0
+
     func takeFrameCount() -> Int {
         lock.lock()
         defer { lock.unlock() }
@@ -78,6 +82,13 @@ final class H264Encoder {
         let w = CVPixelBufferGetWidth(img)
         let h = CVPixelBufferGetHeight(img)
         lock.lock()
+        // Bộ mã hoá không theo kịp (4K / 120 khung trên máy yếu) → bỏ khung này thay vì dồn ứ
+        // (dồn ứ giữ hết bộ đệm của camera → hình đứng, máy nóng, app treo)
+        if inFlight >= 3 && !forceKey {
+            dropped += 1
+            lock.unlock()
+            return
+        }
         if session == nil || needsRebuild || w != width || h != height {
             if let s = session { VTCompressionSessionInvalidate(s) }
             session = makeSession(width: w, height: h)
@@ -96,16 +107,21 @@ final class H264Encoder {
         }
         lock.unlock()
         guard let s else { return }
+        lock.lock(); inFlight += 1; lock.unlock()
         let props: CFDictionary? = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         let st = VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
                                                  frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, buffer in
             guard let self else { return }
+            self.lock.lock(); self.inFlight = max(0, self.inFlight - 1); self.lock.unlock()
             if status == kVTInvalidSessionErr { self.markBroken() }
             guard status == noErr, let buffer else { return }
             self.handle(buffer)
         }
         // iOS huỷ bộ mã hoá khi app chạy nền → dựng lại ở khung kế tiếp
-        if st != noErr { markBroken() }
+        if st != noErr {
+            lock.lock(); inFlight = max(0, inFlight - 1); lock.unlock()
+            markBroken()
+        }
     }
 
     private func markBroken() {
