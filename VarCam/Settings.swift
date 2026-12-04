@@ -44,12 +44,13 @@ enum Lighting: String, Codable, CaseIterable {
 }
 
 enum Resolution: String, Codable, CaseIterable {
-    case p720, p1080
+    case p720, p1080, p2160
 
     var size: (width: Int, height: Int) {
         switch self {
         case .p720: return (1280, 720)
         case .p1080: return (1920, 1080)
+        case .p2160: return (3840, 2160)
         }
     }
 
@@ -57,6 +58,7 @@ enum Resolution: String, Codable, CaseIterable {
         switch self {
         case .p720: return "720p"
         case .p1080: return "1080p"
+        case .p2160: return "4K"
         }
     }
 }

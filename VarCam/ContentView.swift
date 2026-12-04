@@ -342,6 +342,7 @@ struct SettingsPanel: View {
                     segmented(Resolution.allCases, selected: model.settings.resolution, label: { $0.label }) { r in
                         model.update { $0.resolution = r }
                     }
+                    hint("4K nét nhất khi phóng to VAR nhưng máy nóng và tablet giải mã nặng hơn — 4K 60 khung/giây cần iPhone 11 trở lên.")
                 }
 
                 section("KHUNG / GIÂY") {
@@ -352,10 +353,10 @@ struct SettingsPanel: View {
                 }
 
                 section("CHẤT LƯỢNG (BITRATE)") {
-                    segmented([6, 8, 10, 14], selected: model.settings.bitrateMbps, label: { "\($0)" }) { b in
+                    segmented([6, 8, 10, 14, 20, 30], selected: model.settings.bitrateMbps, label: { "\($0)" }) { b in
                         model.update { $0.bitrateMbps = b }
                     }
-                    hint("Mbps. Nếu phát live Facebook từ tablet, nên chọn 6–8.")
+                    hint("Mbps. 1080p: 8–14. 4K: 20–30 (Wi-Fi phải khoẻ). Live tổng trên tablet tự nén lại theo mức đã chọn ở tablet.")
                 }
 
                 section("ÁNH SÁNG SÂN") {
