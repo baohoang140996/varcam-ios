@@ -29,13 +29,18 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let (w, h) = r.size
             let maxFps = dev.formats.filter {
                 let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
-                return Int(d.width) == w && Int(d.height) == h &&
-                    CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                return Int(d.width) == w && Int(d.height) == h && CameraEngine.is8bit420($0)
             }.flatMap { $0.videoSupportedFrameRateRanges.map { $0.maxFrameRate } }.max() ?? 0
             let list = [30, 60, 120].filter { Double($0) <= maxFps + 0.01 }
             if !list.isEmpty { out[r] = list }
         }
         return out
+    }
+
+    /// Định dạng 8-bit 4:2:0 (420v hoặc 420f) — bộ mã hoá H.264 dùng được cả hai.
+    static func is8bit420(_ f: AVCaptureDevice.Format) -> Bool {
+        let t = CMFormatDescriptionGetMediaSubType(f.formatDescription)
+        return t == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || t == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     }
 
     static func availableLenses() -> [Lens] {
@@ -120,15 +125,19 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let want = Double(s.fps)
         let sameSize = dev.formats.filter {
             let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
-            return Int(d.width) == w && Int(d.height) == h &&
-                CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            return Int(d.width) == w && Int(d.height) == h && CameraEngine.is8bit420($0)
         }
         func maxFps(_ f: AVCaptureDevice.Format) -> Double {
             f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
         }
         // Ưu tiên định dạng đủ fps, không gộp điểm ảnh (binned) để nét nhất
         let good = sameSize.filter { maxFps($0) >= want - 0.01 }
-        let chosen = good.first { !$0.isVideoBinned } ?? good.first ?? sameSize.max { maxFps($0) < maxFps($1) }
+        // Ưu tiên dải màu video (420v) rồi mới tới dải đầy đủ (420f) — nhiều iPhone chỉ có 4K/120 ở 420f
+        func isV(_ f: AVCaptureDevice.Format) -> Bool {
+            CMFormatDescriptionGetMediaSubType(f.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        }
+        let chosen = good.first { !$0.isVideoBinned && isV($0) } ?? good.first { !$0.isVideoBinned } ?? good.first
+            ?? sameSize.max { maxFps($0) < maxFps($1) }
         var fps = s.fps
         var err: String?
         do {

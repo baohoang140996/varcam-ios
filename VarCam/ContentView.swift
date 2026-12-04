@@ -338,6 +338,8 @@ struct SettingsPanel: View {
                     }
                 }
 
+                hint("VarCam bản \(AppModel.build) · hỗ trợ tới 4K và 120 khung/giây (tuỳ iPhone)")
+
                 section("ĐỘ PHÂN GIẢI") {
                     segmented(Resolution.allCases.filter { model.caps[$0] != nil }, selected: model.settings.resolution, label: { $0.label }) { r in
                         model.update { $0.resolution = r }

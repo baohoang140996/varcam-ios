@@ -251,6 +251,9 @@ final class AppModel: ObservableObject {
         return s
     }
 
+    /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
+    static let build = "2026-12-04b"
+
     private func num(_ v: Any?) -> Double? {
         if let n = v as? NSNumber { return n.doubleValue }
         if let s = v as? String { return Double(s) }
@@ -318,6 +321,7 @@ final class AppModel: ObservableObject {
             "bitrateMbps": s.bitrateMbps,
             "lens": s.lens.rawValue,
             "lenses": lenses.map { $0.rawValue },
+            "appBuild": AppModel.build,
             "caps": Dictionary(uniqueKeysWithValues: caps.map { ($0.key.rawValue, $0.value) }),
             "lensLabels": lenses.map { $0.label },
             "audio": s.audio,
