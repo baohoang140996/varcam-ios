@@ -18,6 +18,8 @@ extension Color {
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var showSettings = false
+    /// Thẻ địa chỉ đầy đủ (hướng dẫn kết nối). nil = tự động: mở khi chưa có tablet, gọn khi đang phát.
+    @State private var infoExpanded: Bool? = nil
 
     var body: some View {
         ZStack {
@@ -25,39 +27,39 @@ struct ContentView: View {
             CameraPreview(model: model).ignoresSafeArea()
             if model.settings.grid { GridOverlay().ignoresSafeArea().allowsHitTesting(false) }
 
-            VStack(spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    brand
+            // Giao diện gọn: chỉ 1 thẻ nhỏ mỗi góc, để thấy gần hết hình
+            VStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     statusPill
                     Spacer()
                     // Chừa góc trên bên phải cho dòng giờ trong hình
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 6) {
                         stats
                         // Xoay hình 180° (iPhone gắn ngược / đang khoá xoay màn hình)
                         Button { model.toggleRotate() } label: {
                             Image(systemName: "rotate.right")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundColor(model.settings.rotated ? .varGoldDark : .varText)
-                                .frame(width: 42, height: 42)
-                                .background(Circle().fill(model.settings.rotated ? Color.varGold : Color.varBg.opacity(0.75)))
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(model.settings.rotated ? Color.varGold : Color.varBg.opacity(0.7)))
                         }
                         .accessibilityLabel("Xoay hình 180 độ")
                         iconButton(showSettings ? "xmark" : "gearshape.fill") {
                             withAnimation(.easeOut(duration: 0.2)) { showSettings.toggle() }
                         }
                     }
-                    .padding(.top, model.settings.showClock ? 40 : 0)
+                    .padding(.top, model.settings.showClock ? 34 : 0)
                 }
                 warnings
                 Spacer()
-                HStack(alignment: .bottom, spacing: 10) {
+                HStack(alignment: .bottom, spacing: 6) {
                     addressCard
                     Spacer()
                     controls
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
 
             if showSettings {
                 // Chạm ra ngoài bảng để đóng
@@ -81,22 +83,6 @@ struct ContentView: View {
 
     // MARK: - Thanh trên
 
-    private var brand: some View {
-        HStack(spacing: 8) {
-            Text("VAR")
-                .font(.system(size: 15, weight: .heavy))
-                .foregroundColor(Color.varGoldDark)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.varGold))
-            Text("CAM")
-                .font(.system(size: 15, weight: .bold))
-                .tracking(2)
-                .foregroundColor(.varText)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(Capsule().fill(Color.varBg.opacity(0.75)))
-    }
-
     private var statusPill: some View {
         let live = !model.watchers.isEmpty
         let text: String
@@ -106,22 +92,28 @@ struct ContentView: View {
         } else if !model.listening {
             text = "Đang mở máy chủ…"; color = .varAmber
         } else if live {
-            text = model.watchers.count == 1 ? "ĐANG PHÁT · tablet \(model.watchers[0])" : "ĐANG PHÁT · \(model.watchers.count) tablet"
+            text = model.watchers.count == 1 ? "ĐANG PHÁT" : "ĐANG PHÁT · \(model.watchers.count) tablet"
             color = .varGreen
         } else {
-            text = "Chờ tablet kết nối"; color = .varAmber
+            text = "Chờ tablet"; color = .varAmber
         }
-        return HStack(spacing: 7) {
-            Circle().fill(color).frame(width: 9, height: 9)
-            Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(.varText)
+        // Gộp nhãn VAR CAM + trạng thái vào 1 thẻ nhỏ
+        return HStack(spacing: 6) {
+            Text("VAR")
+                .font(.system(size: 11, weight: .heavy))
+                .foregroundColor(Color.varGoldDark)
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.varGold))
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).font(.system(size: 12, weight: .semibold)).foregroundColor(.varText).lineLimit(1)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Capsule().fill(Color.varBg.opacity(0.75)))
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(Capsule().fill(Color.varBg.opacity(0.7)))
         .overlay(Capsule().stroke(color.opacity(0.5), lineWidth: 1))
     }
 
     private var stats: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             chip("\(model.fps) fps")
             chip(String(format: "%.1f Mbps", model.mbps))
             if model.battery >= 0 {
@@ -150,12 +142,36 @@ struct ContentView: View {
                 banner("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet (hoặc bật Điểm truy cập cá nhân).", .varAmber)
             }
         }
-        .frame(maxWidth: 620)
+        .frame(maxWidth: 520)
     }
 
     // MARK: - Dưới
 
-    private var addressCard: some View {
+    /// Mặc định: chưa có tablet → thẻ đầy đủ (hướng dẫn); đang phát → 1 dòng gọn. Chạm để đổi.
+    private var showFullInfo: Bool { infoExpanded ?? model.watchers.isEmpty }
+
+    @ViewBuilder private var addressCard: some View {
+        if showFullInfo { fullAddressCard } else { compactAddressCard }
+    }
+
+    private var compactAddressCard: some View {
+        let url = model.streamURLs.first.map { $0.replacingOccurrences(of: "rtsp://", with: "") } ?? "chưa có Wi-Fi"
+        let audio = model.hasAudio && model.settings.audio
+        return HStack(spacing: 6) {
+            Text(model.settings.name).font(.system(size: 12, weight: .semibold)).foregroundColor(.varText).lineLimit(1)
+            Text(url).font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundColor(.varGold).lineLimit(1)
+            Text("\(model.activeFps)fps · \(model.settings.bitrateMbps)M")
+                .font(.system(size: 11, design: .monospaced)).foregroundColor(.varMuted)
+            Image(systemName: audio ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                .font(.system(size: 10)).foregroundColor(.varMuted)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Capsule().fill(Color.varBg.opacity(0.7)))
+        .contentShape(Capsule())
+        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { infoExpanded = true } }
+    }
+
+    private var fullAddressCard: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("TRÊN TABLET: Thêm camera → iPhone → Tìm")
                 .font(.system(size: 11, weight: .bold)).tracking(0.8)
@@ -177,42 +193,43 @@ struct ContentView: View {
             Text("\(model.activeSize) · \(model.activeFps) khung/giây · \(model.settings.bitrateMbps) Mbps · \(model.hasAudio && model.settings.audio ? "có tiếng" : "không tiếng")")
                 .font(.system(size: 12)).foregroundColor(.varMuted)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.varStroke, lineWidth: 1))
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.varBg.opacity(0.8)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.varStroke, lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { infoExpanded = false } }
     }
 
     private var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             if model.zoom > 1.01 {
                 Button { model.setZoom(1) } label: {
                     Text(String(format: "%.1f×", model.zoom))
-                        .font(.system(size: 14, weight: .bold)).foregroundColor(.varGold)
-                        .frame(width: 64, height: 52)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
+                        .font(.system(size: 13, weight: .bold)).foregroundColor(.varGold)
+                        .frame(width: 52, height: 40)
+                        .background(Capsule().fill(Color.varBg.opacity(0.75)))
                 }
             }
+            // Khoá nét & sáng: chỉ biểu tượng; đang khoá thì nền vàng + chữ "KHOÁ"
             Button { model.toggleLock() } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 5) {
                     Image(systemName: model.locked ? "lock.fill" : "lock.open")
-                    Text(model.locked ? "Đã khoá nét & sáng" : "Khoá nét & sáng")
+                    if model.locked { Text("KHOÁ").font(.system(size: 12, weight: .bold)) }
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(model.locked ? .varGold : .varText)
-                .padding(.horizontal, 16).frame(height: 52)
-                .background(RoundedRectangle(cornerRadius: 14).fill(model.locked ? Color.varGoldDark : Color.varBg.opacity(0.8)))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(model.locked ? Color.varGold : Color.varStroke, lineWidth: 1))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(model.locked ? .varGoldDark : .varText)
+                .padding(.horizontal, model.locked ? 12 : 0)
+                .frame(minWidth: 40, minHeight: 40)
+                .background(Capsule().fill(model.locked ? Color.varGold : Color.varBg.opacity(0.75)))
             }
+            .accessibilityLabel(model.locked ? "Đã khoá nét và sáng" : "Khoá nét và sáng")
             Button { model.dimmed = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.fill")
-                    Text("Tắt màn hình")
-                }
-                .font(.system(size: 14, weight: .semibold)).foregroundColor(.varText)
-                .padding(.horizontal, 16).frame(height: 52)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.varBg.opacity(0.8)))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.varStroke, lineWidth: 1))
+                Image(systemName: "moon.fill")
+                    .font(.system(size: 15, weight: .semibold)).foregroundColor(.varText)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.varBg.opacity(0.75)))
             }
+            .accessibilityLabel("Tắt màn hình")
         }
     }
 
@@ -238,19 +255,19 @@ struct ContentView: View {
 
     private func chip(_ s: String, color: Color = .varText) -> some View {
         Text(s)
-            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
             .foregroundColor(color)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Capsule().fill(Color.varBg.opacity(0.75)))
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(Capsule().fill(Color.varBg.opacity(0.7)))
     }
 
     private func banner(_ s: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundColor(color)
-            Text(s).font(.system(size: 13)).foregroundColor(.varText)
+            Text(s).font(.system(size: 12)).foregroundColor(.varText)
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(8)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.varBg.opacity(0.85)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.6), lineWidth: 1))
     }
@@ -258,10 +275,10 @@ struct ContentView: View {
     private func iconButton(_ name: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.varText)
-                .frame(width: 42, height: 42)
-                .background(Circle().fill(Color.varBg.opacity(0.75)))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.varBg.opacity(0.7)))
         }
     }
 }

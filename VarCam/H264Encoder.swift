@@ -35,6 +35,8 @@ final class H264Encoder {
     /// (ngắn → tablet tua từng khung khi check VAR nhanh gấp đôi: ít khung phải giải mã lại).
     private var lastKeyPts: CMTime = .invalid
     private var forceKey = false
+    /// Tăng mỗi lần dựng lại bộ mã hoá: khung còn dở của bộ cũ không được đụng tới bộ đếm của bộ mới.
+    private var generation = 0
 
     /// Ép khung kế tiếp là khung khoá (khi có tablet mới kết nối hoặc vừa mất gói).
     func requestKeyframe() {
@@ -71,6 +73,8 @@ final class H264Encoder {
         let s = session
         session = nil
         needsRebuild = true
+        generation &+= 1
+        inFlight = 0
         lock.unlock()
         // Ngoài khoá: các khung đang mã hoá dở sẽ gọi handle() (cũng cần khoá)
         if let s { VTCompressionSessionInvalidate(s) }
@@ -90,14 +94,25 @@ final class H264Encoder {
             return
         }
         if session == nil || needsRebuild || w != width || h != height {
-            if let s = session { VTCompressionSessionInvalidate(s) }
-            session = makeSession(width: w, height: h)
+            // Đổi fps / độ phân giải: dựng lại bộ mã hoá. Phải huỷ bộ cũ NGOÀI khoá: lúc huỷ, VideoToolbox gọi
+            // lại các khung đang mã hoá dở, mà lời gọi đó cũng cần khoá → nếu đang giữ khoá thì treo cả app
+            // (hàng đợi hình đứng, màn hình đứng vì luồng chính chờ khoá; phải thoát app mở lại mới chạy).
+            let old = session
+            session = nil
+            generation &+= 1
+            inFlight = 0
             width = w
             height = h
             needsRebuild = false
             lastKeyPts = .invalid
+            lock.unlock()
+            if let old { VTCompressionSessionInvalidate(old) }
+            let fresh = makeSession(width: w, height: h)
+            lock.lock()
+            session = fresh
         }
         let s = session
+        let gen = generation
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         var key = forceKey || !lastKeyPts.isValid || CMTimeGetSeconds(CMTimeSubtract(pts, lastKeyPts)) >= H264Encoder.keyInterval - 0.004
         if CMTimeCompare(pts, lastKeyPts) < 0 { key = true }
@@ -112,14 +127,21 @@ final class H264Encoder {
         let st = VTCompressionSessionEncodeFrame(s, imageBuffer: img, presentationTimeStamp: pts, duration: .invalid,
                                                  frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, buffer in
             guard let self else { return }
-            self.lock.lock(); self.inFlight = max(0, self.inFlight - 1); self.lock.unlock()
+            self.lock.lock()
+            // Khung của bộ mã hoá đã bị thay (đổi fps/độ phân giải) → bỏ, không đếm vào bộ mới
+            let current = gen == self.generation
+            if current { self.inFlight = max(0, self.inFlight - 1) }
+            self.lock.unlock()
+            guard current else { return }
             if status == kVTInvalidSessionErr { self.markBroken() }
             guard status == noErr, let buffer else { return }
             self.handle(buffer)
         }
         // iOS huỷ bộ mã hoá khi app chạy nền → dựng lại ở khung kế tiếp
         if st != noErr {
-            lock.lock(); inFlight = max(0, inFlight - 1); lock.unlock()
+            lock.lock()
+            if gen == generation { inFlight = max(0, inFlight - 1) }
+            lock.unlock()
             markBroken()
         }
     }
