@@ -382,6 +382,14 @@ struct SettingsPanel: View {
                     segmented(Lighting.allCases, selected: model.settings.light, label: { $0.label }) { l in
                         model.update { $0.lighting = l }
                     }
+                    if model.settings.light == .manual {
+                        stepperRow("Màn trập", "1/\(model.settings.shutterDenom) s") { model.stepShutter($0) }
+                        stepperRow("ISO", "\(model.settings.isoValue)") { model.stepISO($0) }
+                        let ap = model.camera.exposureRange.aperture
+                        if ap > 0 {
+                            hint("Khẩu độ f/\(String(format: "%.2g", ap)) — iPhone cố định, không chỉnh được.")
+                        }
+                    }
                     hint(lightingHint(model.settings.light))
                 }
 
@@ -422,7 +430,35 @@ struct SettingsPanel: View {
         case .mains50: return "Màn trập khoá 1/100 s theo nhịp đèn điện 50 Hz → không nháy dưới mọi loại đèn sân. ISO tự chỉnh."
         case .outdoor: return "Màn trập nhanh 1/1000 → 1/250 s, bóng nét nhất, ISO tự chỉnh. Chỉ dùng dưới nắng — dưới đèn sân có thể nháy hình."
         case .auto: return "iPhone tự chỉnh hoàn toàn. Bóng bay nhanh có thể bị nhoè."
+        case .manual: return "Tự đặt màn trập và ISO, máy giữ nguyên không tự đổi. Dưới đèn sân nên dùng 1/100 hoặc 1/50 s để không nháy; màn trập càng nhanh bóng càng nét nhưng hình tối hơn → tăng ISO (ISO cao thì hình nhiễu hạt)."
         }
+    }
+
+    /// Một dòng chỉnh tay: tên · [−] giá trị [+].
+    private func stepperRow(_ title: String, _ value: String, step: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(.varText)
+            Spacer()
+            stepButton("minus") { step(-1) }
+            Text(value)
+                .font(.system(size: 16, weight: .bold).monospacedDigit())
+                .foregroundColor(.varGold)
+                .frame(minWidth: 84)
+            stepButton("plus") { step(1) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.varSurface2))
+    }
+
+    private func stepButton(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.varText)
+                .frame(width: 40, height: 34)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.varSurface))
+        }
+        .buttonStyle(.plain)
     }
 
     private func hint(_ s: String) -> some View {
@@ -437,6 +473,9 @@ struct SettingsPanel: View {
                 Button { pick(item) } label: {
                     Text(label(item))
                         .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 2)
                         .foregroundColor(on ? .varGold : .varText)
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background(RoundedRectangle(cornerRadius: 10).fill(on ? Color.varGoldDark : Color.varSurface2))

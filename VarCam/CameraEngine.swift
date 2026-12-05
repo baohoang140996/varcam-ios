@@ -157,6 +157,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
             if dev.isSmoothAutoFocusSupported { dev.isSmoothAutoFocusEnabled = false }
             lighting = s.light
+            manualShutter = s.shutterDenom
+            manualISO = s.isoValue
             aeLocked = false
             applyLighting(dev)
             dev.videoZoomFactor = 1
@@ -216,6 +218,51 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
     /// ISO hiện tại (đọc nhanh, không cần chính xác tuyệt đối).
     var currentISO: Int { Int(device?.iso ?? 0) }
+    /// Màn trập hiện tại dạng mẫu số 1/x s (0 = chưa có).
+    var currentShutterDenom: Int {
+        guard let d = device.map({ CMTimeGetSeconds($0.exposureDuration) }), d.isFinite, d > 0 else { return 0 }
+        return Int((1 / d).rounded())
+    }
+
+    // ---- Chỉnh tay (M) ----
+    private var manualShutter = 100
+    private var manualISO = 400
+
+    /// Giới hạn chỉnh tay của ống kính + fps hiện tại (đọc trên main, chỉ để hiển thị).
+    struct ExposureRange {
+        var minISO = 0, maxISO = 0
+        /// Màn trập nhanh nhất / chậm nhất, dạng mẫu số 1/x s.
+        var fastestDenom = 0, slowestDenom = 0
+        /// Khẩu độ ống kính (iPhone cố định, chỉ đọc).
+        var aperture: Double = 0
+    }
+
+    var exposureRange: ExposureRange {
+        guard let dev = device else { return ExposureRange() }
+        let f = dev.activeFormat
+        var r = ExposureRange()
+        r.minISO = Int(f.minISO.rounded(.up))
+        r.maxISO = Int(f.maxISO.rounded(.down))
+        let minD = CMTimeGetSeconds(f.minExposureDuration)
+        var maxD = CMTimeGetSeconds(f.maxExposureDuration)
+        let frame = CMTimeGetSeconds(dev.activeVideoMinFrameDuration)
+        if frame.isFinite, frame > 0 { maxD = min(maxD, frame) }
+        r.fastestDenom = minD > 0 ? Int((1 / minD).rounded(.down)) : 0
+        r.slowestDenom = maxD > 0 ? Int((1 / maxD).rounded(.up)) : 0
+        r.aperture = Double(dev.lensAperture)
+        return r
+    }
+
+    /// Đặt màn trập (1/denom s) + ISO cho chế độ Chỉnh tay. Đang ở chế độ khác thì chỉ ghi nhớ.
+    func setManual(shutterDenom: Int, iso: Int) {
+        sessionQueue.async {
+            self.manualShutter = max(1, shutterDenom)
+            self.manualISO = max(1, iso)
+            guard self.lighting == .manual, let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
+            self.applyLighting(dev)
+            dev.unlockForConfiguration()
+        }
+    }
 
     func setLighting(_ l: Lighting) {
         sessionQueue.async {
@@ -274,6 +321,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         case .auto:
             shutterLabel = "Tự động"
             if !aeLocked { startAeLoop() }
+        case .manual:
+            // Chỉnh tay: đặt đúng màn trập + ISO, không có vòng tự chỉnh sáng
+            guard dev.isExposureModeSupported(.custom) else { break }
+            let d = clampDuration(dev, CMTime(value: 1, timescale: CMTimeScale(max(manualShutter, 1))))
+            dev.setExposureModeCustom(duration: d, iso: clampISO(dev, Float(manualISO)), completionHandler: nil)
+            shutterLabel = Self.label(CMTimeGetSeconds(d))
+            return
         case .smart, .mains50, .outdoor:
             guard dev.isExposureModeSupported(.custom) else { break }
             let cur = CMTimeGetSeconds(dev.exposureDuration)

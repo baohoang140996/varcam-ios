@@ -169,6 +169,12 @@ final class AppModel: ObservableObject {
         var s = settings
         change(&s)
         s = Self.fitCaps(s)
+        // Mới chuyển sang Chỉnh tay → bắt đầu từ màn trập + ISO máy đang dùng để hình không bị nhảy sáng
+        if s.light == .manual && old.light != .manual && s.manualShutter == old.manualShutter && s.manualISO == old.manualISO {
+            let cur = camera.currentShutterDenom
+            if cur > 0 { s.manualShutter = nearest(shutterSteps, cur) }
+            if camera.currentISO > 0 { s.manualISO = nearest(isoSteps, camera.currentISO) }
+        }
         guard s != old else { return }
         settings = s
         s.save()
@@ -179,6 +185,9 @@ final class AppModel: ObservableObject {
             applyAll()
         } else {
             if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: s.bitrateMbps) }
+            if s.shutterDenom != old.shutterDenom || s.isoValue != old.isoValue {
+                camera.setManual(shutterDenom: s.shutterDenom, iso: s.isoValue)
+            }
             if s.light != old.light { camera.setLighting(s.light) }
         }
     }
@@ -234,6 +243,45 @@ final class AppModel: ObservableObject {
 
     var pin: String { settings.controlPin ?? "" }
 
+    // MARK: - Chỉnh tay (màn trập / ISO)
+
+    /// Các mức màn trập (mẫu số 1/x s) ống kính + fps hiện tại dùng được.
+    var shutterSteps: [Int] {
+        let r = camera.exposureRange
+        guard r.fastestDenom > 0 else { return StreamSettings.shutterSteps }
+        let v = StreamSettings.shutterSteps.filter { $0 >= r.slowestDenom && $0 <= r.fastestDenom }
+        return v.isEmpty ? StreamSettings.shutterSteps : v
+    }
+
+    /// Các mức ISO máy này dùng được.
+    var isoSteps: [Int] {
+        let r = camera.exposureRange
+        guard r.maxISO > 0 else { return StreamSettings.isoSteps }
+        var v = StreamSettings.isoSteps.filter { $0 >= r.minISO && $0 <= r.maxISO }
+        if v.first.map({ $0 > r.minISO }) ?? true { v.insert(r.minISO, at: 0) }
+        if v.last.map({ $0 < r.maxISO }) ?? true { v.append(r.maxISO) }
+        return v
+    }
+
+    private func nearest(_ list: [Int], _ x: Int) -> Int {
+        list.min { abs(log(Double($0) / Double(x))) < abs(log(Double($1) / Double(x))) } ?? x
+    }
+
+    /// Bước màn trập / ISO lên (+1) hoặc xuống (-1) một nấc.
+    func stepShutter(_ dir: Int) {
+        let l = shutterSteps
+        let i = l.firstIndex(of: nearest(l, settings.shutterDenom)) ?? 0
+        let n = l[min(max(i + dir, 0), l.count - 1)]
+        update { $0.manualShutter = n; $0.lighting = .manual }
+    }
+
+    func stepISO(_ dir: Int) {
+        let l = isoSteps
+        let i = l.firstIndex(of: nearest(l, settings.isoValue)) ?? 0
+        let n = l[min(max(i + dir, 0), l.count - 1)]
+        update { $0.manualISO = n; $0.lighting = .manual }
+    }
+
     // MARK: - Điều khiển từ tablet
 
     func handleControl(method: String, path: String, body: [String: Any]) -> (Int, [String: Any]) {
@@ -277,7 +325,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
-    static let build = "2026-12-04c"
+    static let build = "2026-12-06"
 
     private func num(_ v: Any?) -> Double? {
         if let n = v as? NSNumber { return n.doubleValue }
@@ -293,6 +341,8 @@ final class AppModel: ObservableObject {
             if let l = b["lens"] as? String, let v = Lens(rawValue: l), lenses.contains(v) { s.lens = v }
             if let a = b["audio"] as? Bool { s.audio = a }
             if let l = b["lighting"] as? String, let v = Lighting(rawValue: l) { s.lighting = v }
+            if let x = num(b["manualShutter"]).map({ Int($0) }), (1...16000).contains(x) { s.manualShutter = x }
+            if let x = num(b["manualISO"]).map({ Int($0) }), (1...25600).contains(x) { s.manualISO = x }
             if let c = b["clock"] as? Bool { s.clock = c }
             if let r = b["rotate180"] as? Bool { s.rotate180 = r }
             if let g = b["grid"] as? Bool { s.grid = g }
@@ -354,6 +404,11 @@ final class AppModel: ObservableObject {
             "shutter": camera.shutterLabel,
             "iso": camera.currentISO,
             "evBias": Double(camera.highlightBias),
+            "manualShutter": s.shutterDenom,
+            "manualISO": s.isoValue,
+            "shutterSteps": shutterSteps,
+            "isoSteps": isoSteps,
+            "aperture": camera.exposureRange.aperture,
             "clock": s.showClock,
             "rotate180": s.rotated,
             "grid": s.grid,

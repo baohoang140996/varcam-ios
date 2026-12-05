@@ -32,13 +32,16 @@ enum Lighting: String, Codable, CaseIterable {
     case outdoor
     /// Để iPhone tự chỉnh hoàn toàn.
     case auto
+    /// Chỉnh tay (M): người dùng tự đặt màn trập + ISO. Khẩu độ iPhone cố định.
+    case manual
 
     var label: String {
         switch self {
         case .smart: return "Thông minh"
         case .mains50: return "Đèn sân"
         case .outdoor: return "Ngoài trời"
-        case .auto: return "iPhone tự chỉnh"
+        case .auto: return "Tự động"
+        case .manual: return "Chỉnh tay"
         }
     }
 }
@@ -84,6 +87,15 @@ struct StreamSettings: Codable, Equatable {
     var lighting: Lighting? = nil
 
     var light: Lighting { lighting ?? .smart }
+    /// Chế độ Chỉnh tay: màn trập 1/x s (lưu x) và ISO. Để trống = 1/100 s, ISO 400.
+    var manualShutter: Int? = nil
+    var manualISO: Int? = nil
+
+    var shutterDenom: Int { manualShutter ?? 100 }
+    var isoValue: Int { manualISO ?? 400 }
+    /// Các mức chọn nhanh (máy sẽ lọc theo khả năng thật của ống kính + fps).
+    static let shutterSteps = [30, 50, 60, 100, 120, 200, 250, 500, 1000, 2000, 4000]
+    static let isoSteps = [25, 50, 100, 200, 400, 800, 1600, 3200]
     /// Mã PIN 4 số để tablet được điều khiển iPhone này.
     var controlPin: String? = nil
     /// Xoay hình 180° (để trống = không xoay).
