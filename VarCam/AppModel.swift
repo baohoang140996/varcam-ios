@@ -1,5 +1,7 @@
 import AVFoundation
-import SwiftUI
+#if !VARCAM_LITE
+import Combine
+#endif
 import UIKit
 
 /// Nối camera → bộ mã hoá → máy chủ RTSP, và giữ trạng thái cho giao diện.
@@ -325,7 +327,11 @@ final class AppModel: ObservableObject {
     }
 
     /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
+    #if VARCAM_LITE
+    static let build = "2026-12-08 Lite"
+    #else
     static let build = "2026-12-06"
+    #endif
 
     private func num(_ v: Any?) -> Double? {
         if let n = v as? NSNumber { return n.doubleValue }

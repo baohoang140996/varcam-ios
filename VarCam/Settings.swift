@@ -7,7 +7,10 @@ enum Lens: String, Codable, CaseIterable {
 
     var deviceType: AVCaptureDevice.DeviceType {
         switch self {
-        case .ultraWide: return .builtInUltraWideCamera
+        case .ultraWide:
+            // Ống kính 0.5× chỉ có từ iOS 13 (bản Lite chạy được trên iOS 12)
+            if #available(iOS 13.0, *) { return .builtInUltraWideCamera }
+            return .builtInWideAngleCamera
         case .wide: return .builtInWideAngleCamera
         case .tele: return .builtInTelephotoCamera
         }

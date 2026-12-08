@@ -44,7 +44,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
 
     static func availableLenses() -> [Lens] {
-        Lens.allCases.filter { AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
+        Lens.allCases.filter { l in
+            if l == .ultraWide {
+                if #available(iOS 13.0, *) {} else { return false }
+            }
+            return AVCaptureDevice.default(l.deviceType, for: .video, position: .back) != nil
+        }
     }
 
     struct Applied {

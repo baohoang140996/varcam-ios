@@ -24,8 +24,41 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         ENABLE_BITCODE: NO
+  # Bản cho iPhone cũ chạy iOS 12 (5s / 6 / 6 Plus): cùng lõi quay + phát, giao diện UIKit
+  VarCamLite:
+    type: application
+    platform: iOS
+    deploymentTarget: "12.0"
+    sources:
+      - path: VarCam
+        excludes:
+          - Info.plist
+          - ContentView.swift
+          - VarCamApp.swift
+          - CameraPreview.swift
+      - path: VarCamLite
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: VarCamLite
+        PRODUCT_BUNDLE_IDENTIFIER: com.varcheck.varcamlite
+        INFOPLIST_FILE: VarCamLite/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: VARCAM_LITE
+        IPHONEOS_DEPLOYMENT_TARGET: "12.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
 schemes:
   VarCam:
     build:
       targets:
         VarCam: all
+  VarCamLite:
+    build:
+      targets:
+        VarCamLite: all

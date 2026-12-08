@@ -35,3 +35,41 @@ jobs:
         with:
           name: VarCam-ipa
           path: VarCam-unsigned.ipa
+
+  # Bản Lite cho iPhone iOS 12 — job riêng để lỗi ở bản Lite không chặn bản thường
+  build-lite:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Chọn Xcode còn hỗ trợ iOS 12
+        run: |
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+
+      - name: Cài XcodeGen
+        run: brew install xcodegen
+
+      - name: Tạo project
+        run: xcodegen generate
+
+      - name: Dựng app Lite (không ký)
+        run: |
+          xcodebuild -project VarCam.xcodeproj -scheme VarCamLite -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error|warning: .*(deployment|IPHONEOS)|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/VarCamLite.app
+
+      - name: Kiểm tra iOS tối thiểu
+        run: /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/Build/Products/Release-iphoneos/VarCamLite.app/Info.plist
+
+      - name: Đóng gói IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/VarCamLite.app Payload/
+          zip -qry VarCamLite-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VarCamLite-ipa
+          path: VarCamLite-unsigned.ipa
