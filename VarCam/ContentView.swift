@@ -397,6 +397,14 @@ struct SettingsPanel: View {
                     toggle("Gửi kèm tiếng mic", model.settings.audio) { v in
                         model.update { $0.audio = v }
                     }
+                    if model.settings.audio {
+                        segmented(MicMode.allCases, selected: model.settings.mic, label: { $0.label }) { m in
+                            model.update { $0.micMode = m }
+                        }
+                        hint(model.settings.mic == .court
+                             ? "Toàn sân: mic sau thu đều mọi phía, không lọc ồn — giữ tiếng bóng, tiếng người chơi ở xa."
+                             : "Giọng nói: iPhone lọc ồn, ưu tiên tiếng gần (hợp bình luận, phỏng vấn).")
+                    }
                     toggle("Chèn giờ vào góc phải hình (như camera Imou)", model.settings.showClock) { v in
                         model.update { $0.clock = v }
                     }

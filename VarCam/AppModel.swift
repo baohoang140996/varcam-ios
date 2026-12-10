@@ -47,6 +47,7 @@ final class AppModel: ObservableObject {
 
         let enc = encoder
         let aac = aac
+        aac.gain = settings.mic == .court ? 2 : 1
         let srv = server
         camera.setFlipped(settings.rotated)
         let proc = frames
@@ -183,7 +184,8 @@ final class AppModel: ObservableObject {
         if s.name != old.name { server.rename(s.name) }
         frames.showClock = s.showClock
         if s.rotated != old.rotated { camera.setFlipped(s.rotated) }
-        if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio {
+        aac.gain = s.mic == .court ? 2 : 1
+        if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio || s.mic != old.mic {
             applyAll()
         } else {
             if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: s.bitrateMbps) }
@@ -328,9 +330,9 @@ final class AppModel: ObservableObject {
 
     /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
     #if VARCAM_LITE
-    static let build = "2026-12-08 Lite"
+    static let build = "2026-12-10 Lite"
     #else
-    static let build = "2026-12-06"
+    static let build = "2026-12-10"
     #endif
 
     private func num(_ v: Any?) -> Double? {
@@ -346,6 +348,7 @@ final class AppModel: ObservableObject {
             if let m = num(b["bitrateMbps"]).map({ Int($0) }), (2...50).contains(m) { s.bitrateMbps = m }
             if let l = b["lens"] as? String, let v = Lens(rawValue: l), lenses.contains(v) { s.lens = v }
             if let a = b["audio"] as? Bool { s.audio = a }
+            if let m = b["micMode"] as? String, let v = MicMode(rawValue: m) { s.micMode = v }
             if let l = b["lighting"] as? String, let v = Lighting(rawValue: l) { s.lighting = v }
             if let x = num(b["manualShutter"]).map({ Int($0) }), (1...16000).contains(x) { s.manualShutter = x }
             if let x = num(b["manualISO"]).map({ Int($0) }), (1...25600).contains(x) { s.manualISO = x }
@@ -406,6 +409,7 @@ final class AppModel: ObservableObject {
             "caps": Dictionary(uniqueKeysWithValues: caps.map { ($0.key.rawValue, $0.value) }),
             "lensLabels": lenses.map { $0.label },
             "audio": s.audio,
+            "micMode": s.mic.rawValue,
             "lighting": s.light.rawValue,
             "shutter": camera.shutterLabel,
             "iso": camera.currentISO,

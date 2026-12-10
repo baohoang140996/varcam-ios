@@ -20,6 +20,8 @@ final class AACEncoder {
     /// Số thứ tự mẫu (theo đồng hồ máy) của fifo[0].
     private var fifoStart: Int64 = 0
     private var tsQueue: [Int64] = []
+    /// Khuếch đại phần mềm (chế độ Toàn sân: iOS không tự cân âm lượng nên tiếng nhỏ hơn).
+    var gain: Float = 1
 
     func reset() {
         converter = nil
@@ -86,7 +88,7 @@ final class AACEncoder {
         let ch = Int(format.channelCount)
         guard ch > 0 else { return }
         let inter = format.isInterleaved
-        let scale = 1 / Float(ch)
+        let scale = gain / Float(ch)
         fifo.reserveCapacity(fifo.count + frames)
         switch format.commonFormat {
         case .pcmFormatInt16:
@@ -94,21 +96,21 @@ final class AACEncoder {
             for i in 0..<frames {
                 var sum: Float = 0
                 for c in 0..<ch { sum += Float(inter ? d[0][i * ch + c] : d[c][i]) }
-                fifo.append(sum * scale / 32768)
+                fifo.append(min(max(sum * scale / 32768, -1), 1))
             }
         case .pcmFormatInt32:
             guard let d = buf.int32ChannelData else { return }
             for i in 0..<frames {
                 var sum: Float = 0
                 for c in 0..<ch { sum += Float(inter ? d[0][i * ch + c] : d[c][i]) }
-                fifo.append(sum * scale / 2_147_483_648)
+                fifo.append(min(max(sum * scale / 2_147_483_648, -1), 1))
             }
         case .pcmFormatFloat32:
             guard let d = buf.floatChannelData else { return }
             for i in 0..<frames {
                 var sum: Float = 0
                 for c in 0..<ch { sum += inter ? d[0][i * ch + c] : d[c][i] }
-                fifo.append(sum * scale)
+                fifo.append(min(max(sum * scale, -1), 1))
             }
         default:
             return

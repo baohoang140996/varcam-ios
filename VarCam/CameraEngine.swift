@@ -11,6 +11,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private let audioOut = AVCaptureAudioDataOutput()
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
+    private var appliedMic: MicMode?
     private var outputsAdded = false
     private var orientation: AVCaptureVideoOrientation = .landscapeRight
     /// Xoay hình thêm 180° (iPhone gắn ngược / máy đang khoá xoay màn hình).
@@ -76,6 +77,36 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
+    /**
+     * Toàn sân: app tự đặt phiên tiếng — chế độ đo (.measurement: iOS không lọc ồn, không tự cân âm lượng),
+     * mic sau (cùng phía camera), kiểu thu đa hướng. Giọng nói: để phiên quay tự đặt như quay video thường.
+     */
+    private func configureAudioSession(_ mode: MicMode) {
+        guard mode == .court else {
+            session.automaticallyConfiguresApplicationAudioSession = true
+            return
+        }
+        session.automaticallyConfiguresApplicationAudioSession = false
+        let a = AVAudioSession.sharedInstance()
+        do {
+            try a.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker])
+            try a.setActive(true)
+            if let mic = a.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+                try? a.setPreferredInput(mic)
+                let src = mic.dataSources?.first(where: { $0.orientation == .back }) ?? mic.dataSources?.first
+                if let src = src {
+                    if src.supportedPolarPatterns?.contains(.omnidirectional) == true {
+                        try? src.setPreferredPolarPattern(.omnidirectional)
+                    }
+                    try? mic.setPreferredDataSource(src)
+                }
+            }
+        } catch {
+            // Không đặt được → để iOS tự đặt như cũ (vẫn có tiếng)
+            session.automaticallyConfiguresApplicationAudioSession = true
+        }
+    }
+
     private func configure(_ s: StreamSettings) -> Applied {
         let (w, h) = s.resolution.size
         session.beginConfiguration()
@@ -102,6 +133,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         device = dev
 
         // ---- Mic ----
+        if s.audio && appliedMic != s.mic {
+            // Đổi cách thu → gắn lại mic để phiên quay dùng cấu hình tiếng mới
+            if let a = audioInput { session.removeInput(a); audioInput = nil }
+            configureAudioSession(s.mic)
+            appliedMic = s.mic
+        }
         if s.audio {
             if audioInput == nil, let mic = AVCaptureDevice.default(for: .audio),
                let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) {

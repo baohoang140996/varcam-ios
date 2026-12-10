@@ -349,6 +349,12 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
 
         add(sectionLabel("HÌNH & TIẾNG"))
         add(SwitchRow("Gửi kèm tiếng mic", s.audio) { [weak self] v in self?.model.update { $0.audio = v } })
+        if s.audio {
+            let mics = MicMode.allCases
+            add(PickRow(mics.map { $0.label }, selected: mics.firstIndex(of: s.mic)) { [weak self] i in
+                self?.model.update { $0.micMode = mics[i] }
+            })
+        }
         add(SwitchRow("Chèn giờ vào góc phải hình", s.showClock) { [weak self] v in self?.model.update { $0.clock = v } })
         add(SwitchRow("Lưới căn khung", s.grid) { [weak self] v in self?.model.update { $0.grid = v } })
         add(SwitchRow("Xoay hình 180°", s.rotated) { [weak self] v in self?.model.update { $0.rotate180 = v } })

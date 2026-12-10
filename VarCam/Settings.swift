@@ -49,6 +49,21 @@ enum Lighting: String, Codable, CaseIterable {
     }
 }
 
+/// Cách thu mic.
+enum MicMode: String, Codable, CaseIterable {
+    /// Toàn sân: mic sau, thu đa hướng, TẮT lọc ồn / tự cân âm lượng của iOS (giữ tiếng bóng, tiếng người ở xa) + khuếch đại nhẹ.
+    case court
+    /// Giọng nói: để iOS tự xử lý như quay video thường (lọc ồn, ưu tiên tiếng gần).
+    case voice
+
+    var label: String {
+        switch self {
+        case .court: return "Toàn sân"
+        case .voice: return "Giọng nói"
+        }
+    }
+}
+
 enum Resolution: String, Codable, CaseIterable {
     case p720, p1080, p2160
 
@@ -78,6 +93,10 @@ struct StreamSettings: Codable, Equatable {
     var bitrateMbps: Int = 10
     var lens: Lens = .wide
     var audio: Bool = true
+    /// Cách thu mic (để trống = Toàn sân).
+    var micMode: MicMode? = nil
+
+    var mic: MicMode { micMode ?? .court }
     /// Giới hạn màn trập 1/500 s để bóng không bị nhoè (ISO tự tăng bù sáng).
     var fastShutter: Bool = true
     /// Lưới căn khung trên màn hình iPhone (không có trong hình phát đi).
