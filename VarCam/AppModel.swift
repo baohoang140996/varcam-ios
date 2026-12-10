@@ -19,7 +19,35 @@ final class AppModel: ObservableObject {
     @Published var battery: Float = -1
     @Published var charging = false
     @Published var locked = false
-    @Published var dimmed = false
+    /// Màn hình tối (đỡ nóng, đỡ tốn pin): ngừng vẽ hình xem trước + hạ độ sáng. Hình gửi tablet không đổi.
+    @Published var dimmed = false {
+        didSet {
+            guard dimmed != oldValue else { return }
+            frames.previewOff = dimmed
+            if dimmed {
+                savedBrightness = UIScreen.main.brightness
+                UIScreen.main.brightness = 0.02
+            } else {
+                if let b = savedBrightness { UIScreen.main.brightness = b }
+                savedBrightness = nil
+                poke()
+            }
+        }
+    }
+    private var savedBrightness: CGFloat?
+    /// Lần cuối người dùng chạm màn hình iPhone (để tự tắt màn hình khi để yên).
+    private var lastTouch = Date()
+    /// Tự tắt màn hình sau chừng này giây không chạm, khi đang phát cho tablet.
+    static let autoDimSeconds: TimeInterval = 90
+
+    /// Có chạm màn hình → tính lại giờ tự tắt màn hình.
+    func poke() { lastTouch = Date() }
+    /// AppModel đang chạy (để cửa sổ bản Lite báo có chạm).
+    static weak var current: AppModel?
+
+    /// Giảm tải tạm thời vì máy nóng: trần khung/giây (nil = không giới hạn). Không lưu vào cài đặt.
+    private(set) var thermalCap: Int?
+    private var coolSince: Date?
     @Published var zoom: CGFloat = 1
     @Published var activeFps = 0
     @Published var activeSize = ""
@@ -78,6 +106,7 @@ final class AppModel: ObservableObject {
             self.listening = st.listening
             self.serverError = st.error
         }
+        AppModel.current = self
     }
 
     // MARK: - Vòng đời
@@ -121,6 +150,7 @@ final class AppModel: ObservableObject {
 
     /// App chạy nền: dừng camera, bộ mã hoá và máy chủ (tablet sẽ tự kết nối lại khi app mở lại).
     func pause() {
+        if dimmed { dimmed = false }   // trả lại độ sáng màn hình khi rời app
         camera.stop()
         encoder.invalidate()
         server.stop()
@@ -163,11 +193,55 @@ final class AppModel: ObservableObject {
         battery = dev.batteryLevel
         charging = dev.batteryState == .charging || dev.batteryState == .full
         thermal = ProcessInfo.processInfo.thermalState
+        thermalStep()
+        // Đang phát cho tablet mà để yên → tự tắt màn hình (hình xem trước + đèn màn hình là nguồn nóng lớn)
+        if !dimmed && !watchers.isEmpty && Date().timeIntervalSince(lastTouch) > Self.autoDimSeconds {
+            dimmed = true
+        }
+    }
+
+    /**
+     Máy nóng → hạ khung/giây tạm thời (iOS sẽ tự giảm hình / tắt camera nếu để quá nóng):
+      - nóng (serious): 120 → 60 khung/giây;
+      - quá nóng (critical): → 30 khung/giây.
+     Mát lại (bình thường / hơi ấm) liên tục 2 phút → trả về đúng cài đặt. Giữ zoom và khoá sáng.
+     */
+    private func thermalStep() {
+        guard started, !permissionDenied else { return }
+        // Nóng mà màn hình đang sáng → tắt màn hình trước (đỡ nóng nhiều mà hình gửi đi không đổi)
+        // (chỉ khi để yên ≥ 15 giây, để người dùng vẫn mở màn hình ra chỉnh được)
+        if (thermal == .serious || thermal == .critical) && !dimmed && !watchers.isEmpty
+            && Date().timeIntervalSince(lastTouch) > 15 { dimmed = true }
+        var want = thermalCap
+        switch thermal {
+        case .critical:
+            want = min(thermalCap ?? Int.max, 30)
+            coolSince = nil
+        case .serious:
+            if settings.fps > 60 { want = min(thermalCap ?? Int.max, 60) }
+            coolSince = nil
+        default:
+            if thermalCap != nil {
+                if coolSince == nil { coolSince = Date() }
+                if let c = coolSince, Date().timeIntervalSince(c) >= 120 { want = nil; coolSince = nil }
+            }
+        }
+        if want != nil && want! >= settings.fps { want = nil }
+        guard want != thermalCap else { return }
+        thermalCap = want
+        notice = want.map { "iPhone nóng — tạm hạ còn \($0) khung/giây, mát lại sẽ tự trả về \(settings.fps)" }
+            ?? "iPhone đã mát — trả lại \(settings.fps) khung/giây"
+        let z = zoom, l = locked
+        applyAll()
+        // Giữ khung hình người dùng đã chỉnh
+        if z > 1.01 { setZoom(z) }
+        if l { toggleLock() }
     }
 
     // MARK: - Cấu hình
 
     func update(_ change: (inout StreamSettings) -> Void) {
+        poke()
         let old = settings
         var s = settings
         change(&s)
@@ -197,7 +271,8 @@ final class AppModel: ObservableObject {
     }
 
     private func applyAll() {
-        let s = settings
+        var s = settings
+        if let c = thermalCap { s.fps = min(s.fps, c) }
         locked = false
         zoom = 1
         if !s.audio {
@@ -216,6 +291,7 @@ final class AppModel: ObservableObject {
             self.activeFps = r.fps
             self.activeSize = r.width > 0 ? "\(r.width)×\(r.height)" : ""
             self.encoder.configure(fps: r.fps > 0 ? r.fps : s.fps, bitrateMbps: s.bitrateMbps)
+            self.frames.captureFps = r.fps > 0 ? r.fps : s.fps
         }
     }
 
@@ -429,6 +505,7 @@ final class AppModel: ObservableObject {
             "battery": Double(battery),
             "charging": charging,
             "thermal": thermalText,
+            "thermalCapFps": thermalCap ?? 0,
             "fpsNow": fps,
             "mbpsNow": mbps,
             "activeSize": activeSize,
@@ -483,6 +560,10 @@ final class FrameProcessor {
     private var previewTick = 0
     /// Đang quay > 60 khung/giây.
     var highFps = false
+    /// Số khung/giây đang quay (để hình xem trước chỉ vẽ ~30 khung/giây).
+    var captureFps = 30
+    /// Màn hình đang tắt: không vẽ hình xem trước (hình gửi đi vẫn đủ).
+    var previewOff = false
 
     var showClock: Bool {
         get { lock.lock(); defer { lock.unlock() }; return clockOn }
@@ -506,7 +587,12 @@ final class FrameProcessor {
         // Màn hình iPhone tối đa 60 khung/giây: quay 120 thì chỉ hiện 1/2 khung (đỡ tải, hình gửi đi vẫn đủ 120)
         let fpsNow = CMTimeGetSeconds(CMSampleBufferGetDuration(sb))
         previewTick &+= 1
-        if (fpsNow > 0 && fpsNow < 1.0 / 90) || highFps { if previewTick % 2 == 1 { return } }
+        if previewOff { return }
+        // Hình xem trên iPhone chỉ để căn khung: ~30 khung/giây là đủ (60 → 1/2, 120 → 1/4) — đỡ GPU, đỡ nóng.
+        // Hình gửi tablet vẫn đủ mọi khung.
+        let rate = fpsNow > 0 ? Int((1 / fpsNow).rounded()) : (highFps ? 120 : captureFps)
+        let every = max(1, Int((Double(rate) / 30).rounded()))
+        if every > 1 && previewTick % every != 0 { return }
         // Hiện ngay, không theo đồng hồ phát
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)

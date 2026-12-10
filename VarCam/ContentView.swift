@@ -77,6 +77,8 @@ struct ContentView: View {
 
             if model.dimmed { dimOverlay }
         }
+        // Mọi lần chạm (kể cả bấm nút, chụm zoom) → tính lại giờ tự tắt màn hình
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.poke() })
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
     }
@@ -242,7 +244,7 @@ struct ContentView: View {
                     Text(model.watchers.isEmpty ? "VAR Cam đang chờ tablet" : "VAR Cam đang phát")
                         .font(.system(size: 14, weight: .semibold))
                 }
-                Text("Màn hình tối để đỡ nóng và tốn pin · chạm để mở lại")
+                Text("Màn hình tối để đỡ nóng và tốn pin (tự tắt sau \(Int(AppModel.autoDimSeconds)) giây không chạm) · chạm để mở lại")
                     .font(.system(size: 12))
             }
             .foregroundColor(Color.white.opacity(0.35))
