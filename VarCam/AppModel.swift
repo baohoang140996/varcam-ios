@@ -260,9 +260,10 @@ final class AppModel: ObservableObject {
 
     /**
      Chống nóng (người dùng 14/12: quay ngoài trời không được nóng máy). Giảm tải theo mức [heat]:
-      - mức 1 — máy NÓNG, hoặc bật "Chế độ ngoài trời": 30 khung/giây, 4K → 1080p, ≤ 10 Mbps, mã hoá tiết kiệm điện,
-        quét người cho tablet thưa lại (4 lần/giây), để yên 30 giây là tắt màn hình;
-      - mức 2 — QUÁ NÓNG: thêm 720p, ≤ 8 Mbps, ngừng quét người (tablet tự quét thay).
+      - mức 1 — máy NÓNG, hoặc bật "Chế độ ngoài trời": 4K → 1080p, ≤ 8 Mbps, mã hoá tiết kiệm điện, quét người cho tablet
+        thưa lại (3 lần/giây), để yên 15–30 giây là tắt màn hình. GIỮ 60 khung/giây (người dùng 14/12: luôn gửi 1080p60);
+        chỉ Chế độ ngoài trời mới hạ 30 khung/giây;
+      - mức 2 — QUÁ NÓNG: 30 khung/giây, thêm 720p, ≤ 8 Mbps, ngừng quét người (tablet tự quét thay).
      Lên mức ngay khi nóng; xuống mức chỉ khi đã mát hơn liên tục 3 phút (tránh bật tắt liên tục). Giữ zoom và khoá sáng.
      */
     private func thermalStep() {
@@ -296,7 +297,7 @@ final class AppModel: ObservableObject {
         case 2: notice = "iPhone QUÁ NÓNG — tạm hạ 720p 30 khung/giây, ngừng quét người. Mát lại sẽ tự trả về."
         case 1: notice = settings.coolMode && heatFromThermal == 0
             ? "Chế độ ngoài trời: 30 khung/giây, ≤ 1080p, tiết kiệm điện"
-            : "iPhone nóng — tạm hạ 30 khung/giây, ≤ 1080p. Mát lại sẽ tự trả về."
+            : "iPhone nóng — tạm hạ ≤ 8 Mbps, quét người thưa lại (vẫn 60 khung/giây). Mát lại sẽ tự trả về."
         default: notice = "iPhone đã mát — trả lại \(settings.resolution.label) \(settings.fps) khung/giây"
         }
         AppLog.log("nhiệt", "giảm tải mức \(was) → \(want): \(notice ?? "")")
@@ -311,11 +312,14 @@ final class AppModel: ObservableObject {
     private func effective(_ s0: StreamSettings) -> StreamSettings {
         var s = s0
         if heat >= 1 {
-            s.fps = min(s.fps, 30)
+            // Người dùng 14/12: luôn gửi tablet 1080p60 → máy nóng thì giữ 60 khung/giây, chỉ hạ bitrate + quét người thưa
+            // (quét người là việc thêm, bớt nó trước). Chế độ ngoài trời (người dùng tự bật) vẫn 30 khung/giây.
+            if settings.coolMode { s.fps = min(s.fps, 30) }
             if s.resolution == .p2160 { s.resolution = .p1080 }
-            s.bitrateMbps = min(s.bitrateMbps, 10)
+            s.bitrateMbps = min(s.bitrateMbps, 8)
         }
         if heat >= 2 {
+            s.fps = min(s.fps, 30)
             if s.resolution == .p1080, caps[.p720] != nil { s.resolution = .p720 }
             s.bitrateMbps = min(s.bitrateMbps, 8)
         }
@@ -606,7 +610,7 @@ final class AppModel: ObservableObject {
             "battery": Double(battery),
             "charging": charging,
             "thermal": thermalText,
-            "thermalCapFps": heat > 0 ? 30 : 0,
+            "thermalCapFps": heat >= 2 || (heat >= 1 && settings.coolMode) ? 30 : 0,
             "heat": heat,
             "cool": s.coolMode,
             "fpsNow": fps,

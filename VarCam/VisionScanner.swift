@@ -21,7 +21,8 @@ final class VisionScanner {
     }
     struct Frame { let seq: Int; let t: Double; let people: [Person] }
 
-    private let queue = DispatchQueue(label: "vision.scan", qos: .userInitiated)
+    /// Ưu tiên thấp hơn hàng đợi camera + mã hoá: máy bận thì quét chậm lại chứ hình gửi tablet không hụt khung.
+    private let queue = DispatchQueue(label: "vision.scan", qos: .utility)
     private let lock = NSLock()
     private var frames: [Frame] = []
     private var seq = 0
@@ -57,11 +58,11 @@ final class VisionScanner {
     /// Khoảng cách giữa 2 lần quét theo nhiệt độ máy: nóng thì quét thưa lại (ưu tiên hình gửi đi). nil = không quét.
     private func intervalMs() -> Double? {
         if heatLevel >= 2 { return nil }
-        if heatLevel == 1 { return 250 }
+        if heatLevel == 1 { return 300 }
         switch ProcessInfo.processInfo.thermalState {
-        // Thử trên video 14/12: 5 lần/giây 48/48, 10 lần/giây 46/48, 3,3 lần/giây 44/48 → ~6–7 lần/giây cho mát máy khi live
-        case .nominal: return 150
-        case .fair: return 200
+        // Thử trên video 14/12: 5 lần/giây 48/48, 10 lần/giây 46/48, 3,3 lần/giây 44/48 → 5 lần/giây (đúng nhất + mát máy)
+        case .nominal: return 200
+        case .fair: return 250
         case .serious: return 300
         default: return 500
         }
