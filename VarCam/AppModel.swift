@@ -508,11 +508,18 @@ final class AppModel: ObservableObject {
         return s
     }
 
-    /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
+    /// Số phiên bản "1.5 (23)": 1.5 = MARKETING_VERSION, 23 = số lần GitHub build (CURRENT_PROJECT_VERSION) — mỗi IPA 1 số riêng.
+    static let version: String = {
+        let i = Bundle.main.infoDictionary
+        let v = i?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = i?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }()
+    /// Phiên bản + ngày (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
     #if VARCAM_LITE
-    static let build = "2026-12-14 Lite"
+    static let build = version + " · 2026-12-14 Lite"
     #else
-    static let build = "2026-12-14"
+    static let build = version + " · 2026-12-14"
     #endif
 
     private func num(_ v: Any?) -> Double? {

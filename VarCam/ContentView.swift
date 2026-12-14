@@ -78,7 +78,10 @@ struct ContentView: View {
             if model.dimmed { dimOverlay }
         }
         // Mọi lần chạm (kể cả bấm nút, chụm zoom) → tính lại giờ tự tắt màn hình
-        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.poke() })
+        // Lúc mở Cài đặt: tắt cử chỉ này (DragGesture khoảng cách 0 ở gốc chặn cuộn ScrollView trên iOS 17–18: iPhone 11 không kéo
+        // xuống được) — chỉ giữ cử chỉ của các nút/thanh cuộn bên trong; vẫn tính giờ tự tắt màn hình bằng hẹn giờ bên dưới.
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.poke() }, including: showSettings ? .subviews : .all)
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in if showSettings { model.poke() } }
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
     }
@@ -315,9 +318,14 @@ struct SettingsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("CÀI ĐẶT")
-                    .font(.system(size: 13, weight: .bold)).tracking(1.5)
-                    .foregroundColor(.varMuted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("CÀI ĐẶT")
+                        .font(.system(size: 13, weight: .bold)).tracking(1.5)
+                        .foregroundColor(.varMuted)
+                    Text("VarCam \(AppModel.version)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.varGold)
+                }
                 Spacer()
                 Button(action: onClose) {
                     HStack(spacing: 6) {
@@ -421,7 +429,7 @@ struct SettingsPanel: View {
                     toggle("Chế độ ngoài trời (mát máy)", model.settings.coolMode) { v in
                         model.update { $0.cool = v }
                     }
-                    hint("Bật khi quay ngoài trời / trời nóng: luôn quay 30 khung/giây, tối đa 1080p 10 Mbps, mã hoá tiết kiệm điện, để yên 30 giây tự tắt màn hình. Không bật thì app vẫn TỰ giảm như vậy khi iPhone báo nóng, và tự trả lại khi đã mát 3 phút.")
+                    hint("Bật khi quay ngoài trời / trời nóng: luôn quay 30 khung/giây, tối đa 1080p 8 Mbps, mã hoá tiết kiệm điện, để yên 30 giây tự tắt màn hình. Không bật thì khi iPhone báo nóng app vẫn GIỮ 60 khung/giây, chỉ hạ ≤ 8 Mbps và quét người thưa lại; quá nóng mới hạ 30 khung/giây. Mát 3 phút tự trả lại.")
                 }
 
                 section("NHẬT KÝ") {
