@@ -124,6 +124,8 @@ struct ContentView: View {
             }
             if model.thermal == .serious || model.thermal == .critical {
                 chip("Máy nóng", color: .varRed)
+            } else if model.heat > 0 {
+                chip(model.settings.coolMode ? "Ngoài trời" : "Đang giảm tải", color: .varAmber)
             }
         }
     }
@@ -136,9 +138,9 @@ struct ContentView: View {
             if let e = model.cameraError { banner(e, .varAmber) }
             if let e = model.serverError, !model.listening { banner(e, .varRed) }
             if model.thermal == .critical {
-                banner("iPhone quá nóng — iOS có thể giảm hình. Che nắng, tháo ốp, hạ xuống 30 khung/giây.", .varRed)
+                banner("iPhone QUÁ NÓNG — app đã tự hạ 720p 30 khung/giây. Che nắng, tháo ốp, rút sạc nếu pin còn nhiều.", .varRed)
             } else if model.thermal == .serious {
-                banner("iPhone đang nóng. Nên che nắng hoặc hạ xuống 30 khung/giây.", .varAmber)
+                banner("iPhone đang nóng — app đã tự hạ 30 khung/giây. Nên che nắng, tháo ốp.", .varAmber)
             }
             if model.ips.isEmpty {
                 banner("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet (hoặc bật Điểm truy cập cá nhân).", .varAmber)
@@ -413,6 +415,29 @@ struct SettingsPanel: View {
                     toggle("Lưới căn khung", model.settings.grid) { v in
                         model.update { $0.grid = v }
                     }
+                }
+
+                section("MÁY NÓNG / NGOÀI TRỜI") {
+                    toggle("Chế độ ngoài trời (mát máy)", model.settings.coolMode) { v in
+                        model.update { $0.cool = v }
+                    }
+                    hint("Bật khi quay ngoài trời / trời nóng: luôn quay 30 khung/giây, tối đa 1080p 10 Mbps, mã hoá tiết kiệm điện, để yên 30 giây tự tắt màn hình. Không bật thì app vẫn TỰ giảm như vậy khi iPhone báo nóng, và tự trả lại khi đã mát 3 phút.")
+                }
+
+                section("NHẬT KÝ") {
+                    Button {
+                        AppLog.share(name: model.settings.name, status: model.statusLine())
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.up")
+                            Text("Xuất nhật ký để gửi Claude")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.varGoldDark)
+                        .padding(.horizontal, 16).frame(height: 38)
+                        .background(Capsule().fill(Color.varGold))
+                    }
+                    hint("App luôn ghi nhật ký (giữ 7 ngày). Khi có lỗi: bấm nút này → gửi qua Zalo / Messenger / AirDrop / Mail, hoặc Lưu vào Tệp. Cũng xem được trong app Tệp → Trên iPhone → VAR Cam → Logs.")
                 }
 
                 section("MẸO ĐẶT MÁY") {

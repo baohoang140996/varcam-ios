@@ -45,6 +45,13 @@ final class H264Encoder {
         lock.unlock()
     }
 
+    /// Máy nóng: bộ mã hoá ưu tiên tiết kiệm điện (iOS 14+). Đổi thì dựng lại phiên mã hoá.
+    var powerSave: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return save }
+        set { lock.lock(); if newValue != save { save = newValue; needsRebuild = true }; lock.unlock() }
+    }
+    private var save = false
+
     /// Đổi số khung/giây hoặc bitrate (áp dụng từ khung kế tiếp).
     func configure(fps: Int, bitrateMbps: Int) {
         lock.lock()
@@ -165,6 +172,9 @@ final class H264Encoder {
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(1, Int(Double(fps) * H264Encoder.keyInterval))))
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: H264Encoder.keyInterval))
+        if save, #available(iOS 14.0, *) {
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaximizePowerEfficiency, value: kCFBooleanTrue)
+        }
         applyRate(s)
         VTCompressionSessionPrepareToEncodeFrames(s)
         return s

@@ -45,9 +45,15 @@ final class AppModel: ObservableObject {
     /// AppModel đang chạy (để cửa sổ bản Lite báo có chạm).
     static weak var current: AppModel?
 
-    /// Giảm tải tạm thời vì máy nóng: trần khung/giây (nil = không giới hạn). Không lưu vào cài đặt.
-    private(set) var thermalCap: Int?
-    private var coolSince: Date?
+    /// Mức giảm tải vì nóng (không lưu vào cài đặt): 0 = không; 1 = máy NÓNG hoặc bật chế độ ngoài trời (30 khung/giây,
+    /// ≤ 1080p, ≤ 10 Mbps, mã hoá tiết kiệm điện, quét người thưa); 2 = QUÁ NÓNG (thêm 720p, ≤ 8 Mbps, ngừng quét người).
+    @Published private(set) var heat = 0
+    /// Mức theo nhiệt độ máy (lên ngay, xuống khi đã mát liên tục 3 phút) và lúc bắt đầu mát hơn mức đang giữ.
+    private var heatFromThermal = 0
+    private var coolerSince: Date?
+    private var lastStatusLog = Date.distantPast
+    private var lastWatchers: [String] = []
+    private var lastServerError: String?
     @Published var zoom: CGFloat = 1
     @Published var activeFps = 0
     @Published var activeSize = ""
@@ -64,6 +70,7 @@ final class AppModel: ObservableObject {
     private var started = false
 
     init() {
+        AppLog.start()
         settings = StreamSettings.load()
         lenses = CameraEngine.availableLenses()
         if !lenses.contains(settings.lens) { settings.lens = .wide }
@@ -102,6 +109,16 @@ final class AppModel: ObservableObject {
         }
         server.onStatus = { [weak self] st in
             guard let self else { return }
+            if st.watchers != self.lastWatchers {
+                let added = st.watchers.filter { !self.lastWatchers.contains($0) }, gone = self.lastWatchers.filter { !st.watchers.contains($0) }
+                if !added.isEmpty { AppLog.log("mạng", "tablet kết nối: \(added.joined(separator: ", ")) (đang xem: \(st.watchers.count))") }
+                if !gone.isEmpty { AppLog.log("mạng", "tablet ngắt: \(gone.joined(separator: ", ")) (đang xem: \(st.watchers.count))") }
+                self.lastWatchers = st.watchers
+            }
+            if st.error != self.lastServerError {
+                if let e = st.error { AppLog.log("mạng", "⚠ lỗi máy chủ phát hình: \(e)") }
+                self.lastServerError = st.error
+            }
             self.watchers = st.watchers
             self.listening = st.listening
             self.serverError = st.error
@@ -114,6 +131,7 @@ final class AppModel: ObservableObject {
     func start() {
         guard !started else {
             // Quay lại từ nền: dựng lại bộ mã hoá và máy chủ cho chắc (iOS đã ngắt cả hai khi app chạy nền)
+            AppLog.resumed()
             if !permissionDenied {
                 encoder.invalidate()
                 camera.start()
@@ -126,13 +144,36 @@ final class AppModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.thermal = ProcessInfo.processInfo.thermalState
+            let t = ProcessInfo.processInfo.thermalState
+            AppLog.log("nhiệt", "nhiệt độ máy: \(AppLog.thermalText(t)) · pin \(Int(UIDevice.current.batteryLevel * 100))%\(UIDevice.current.batteryState == .charging ? " đang sạc" : "")")
+            self?.thermal = t
+            self?.thermalStep()
         }
         // Camera bị ngắt (cuộc gọi, lỗi phần cứng…) → tự chạy lại
         for name in [Notification.Name.AVCaptureSessionRuntimeError, .AVCaptureSessionInterruptionEnded] {
-            NotificationCenter.default.addObserver(forName: name, object: camera.session, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(forName: name, object: camera.session, queue: .main) { [weak self] n in
+                if name == .AVCaptureSessionRuntimeError {
+                    let e = n.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                    AppLog.log("camera", "⚠ camera lỗi: \(e.map { "\($0.domain) \($0.code) \($0.localizedDescription)" } ?? "?") → chạy lại")
+                } else {
+                    AppLog.log("camera", "camera hết bị chiếm → chạy lại")
+                }
                 self?.camera.start()
             }
+        }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: camera.session, queue: .main) { n in
+            var why = "?"
+            if let r = n.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int, let reason = AVCaptureSession.InterruptionReason(rawValue: r) {
+                switch reason {
+                case .videoDeviceNotAvailableInBackground: why = "app chạy nền"
+                case .audioDeviceInUseByAnotherClient: why = "app khác dùng mic"
+                case .videoDeviceInUseByAnotherClient: why = "app khác dùng camera"
+                case .videoDeviceNotAvailableWithMultipleForegroundApps: why = "chia đôi màn hình"
+                case .videoDeviceNotAvailableDueToSystemPressure: why = "MÁY QUÁ NÓNG / quá tải — iOS tắt camera"
+                @unknown default: why = "lý do \(r)"
+                }
+            }
+            AppLog.log("camera", "⚠ camera bị ngắt: \(why)")
         }
         requestAccess { [weak self] ok in
             guard let self else { return }
@@ -150,6 +191,7 @@ final class AppModel: ObservableObject {
 
     /// App chạy nền: dừng camera, bộ mã hoá và máy chủ (tablet sẽ tự kết nối lại khi app mở lại).
     func pause() {
+        AppLog.cleanExit("app chạy nền / khoá máy — ngừng quay")
         if dimmed { dimmed = false }   // trả lại độ sáng màn hình khi rời app
         camera.stop()
         encoder.invalidate()
@@ -181,6 +223,7 @@ final class AppModel: ObservableObject {
                 weakTicks = 0
                 let from = "\(settings.resolution.label) \(settings.fps) khung/giây"
                 notice = "iPhone này không chạy ổn định \(from) — đã tự hạ về 1080p 60"
+                AppLog.log("camera", "⚠ " + notice!)
                 update { s in
                     if s.resolution == .p2160 { s.resolution = .p1080 }
                     s.fps = min(s.fps, 60)
@@ -194,48 +237,89 @@ final class AppModel: ObservableObject {
         charging = dev.batteryState == .charging || dev.batteryState == .full
         thermal = ProcessInfo.processInfo.thermalState
         thermalStep()
+        if Date().timeIntervalSince(lastStatusLog) >= 60 {
+            lastStatusLog = Date()
+            AppLog.log("tình trạng", statusLine())
+        }
         // Đang phát cho tablet mà để yên → tự tắt màn hình (hình xem trước + đèn màn hình là nguồn nóng lớn)
         if !dimmed && !watchers.isEmpty && Date().timeIntervalSince(lastTouch) > Self.autoDimSeconds {
             dimmed = true
         }
     }
 
+    /// 1 dòng tình trạng (nhật ký mỗi phút + đầu file xuất).
+    func statusLine() -> String {
+        let v = camera.vision.stats()
+        return "\(activeSize) \(fps)/\(activeFps) khung/giây \(String(format: "%.1f", mbps)) Mbps · tablet \(watchers.count)" +
+            " · pin \(battery >= 0 ? "\(Int(battery * 100))%" : "?")\(charging ? " sạc" : "") · nhiệt \(AppLog.thermalText(thermal))" +
+            (heat > 0 ? " · GIẢM TẢI mức \(heat)" : "") + (settings.coolMode ? " · chế độ ngoài trời" : "") +
+            (dimmed ? " · màn hình tắt" : "") + " · RAM \(AppLog.memoryMB()) MB" +
+            (v.active ? String(format: " · quét người %.1f lần/giây %.0f ms/lần", v.rate, v.costMs) : "") +
+            (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · Nguồn điện thấp" : "")
+    }
+
     /**
-     Máy nóng → hạ khung/giây tạm thời (iOS sẽ tự giảm hình / tắt camera nếu để quá nóng):
-      - nóng (serious): 120 → 60 khung/giây;
-      - quá nóng (critical): → 30 khung/giây.
-     Mát lại (bình thường / hơi ấm) liên tục 2 phút → trả về đúng cài đặt. Giữ zoom và khoá sáng.
+     Chống nóng (người dùng 14/12: quay ngoài trời không được nóng máy). Giảm tải theo mức [heat]:
+      - mức 1 — máy NÓNG, hoặc bật "Chế độ ngoài trời": 30 khung/giây, 4K → 1080p, ≤ 10 Mbps, mã hoá tiết kiệm điện,
+        quét người cho tablet thưa lại (4 lần/giây), để yên 30 giây là tắt màn hình;
+      - mức 2 — QUÁ NÓNG: thêm 720p, ≤ 8 Mbps, ngừng quét người (tablet tự quét thay).
+     Lên mức ngay khi nóng; xuống mức chỉ khi đã mát hơn liên tục 3 phút (tránh bật tắt liên tục). Giữ zoom và khoá sáng.
      */
     private func thermalStep() {
         guard started, !permissionDenied else { return }
-        // Nóng mà màn hình đang sáng → tắt màn hình trước (đỡ nóng nhiều mà hình gửi đi không đổi)
-        // (chỉ khi để yên ≥ 15 giây, để người dùng vẫn mở màn hình ra chỉnh được)
-        if (thermal == .serious || thermal == .critical) && !dimmed && !watchers.isEmpty
-            && Date().timeIntervalSince(lastTouch) > 15 { dimmed = true }
-        var want = thermalCap
-        switch thermal {
-        case .critical:
-            want = min(thermalCap ?? Int.max, 30)
-            coolSince = nil
-        case .serious:
-            if settings.fps > 60 { want = min(thermalCap ?? Int.max, 60) }
-            coolSince = nil
-        default:
-            if thermalCap != nil {
-                if coolSince == nil { coolSince = Date() }
-                if let c = coolSince, Date().timeIntervalSince(c) >= 120 { want = nil; coolSince = nil }
-            }
+        // Màn hình sáng là nguồn nóng lớn: nóng / ấm / ngoài trời mà để yên thì tắt màn hình (hình gửi đi không đổi).
+        // Để yên ≥ 15–30 giây mới tắt, để người dùng vẫn mở màn hình ra chỉnh được.
+        let idle = Date().timeIntervalSince(lastTouch)
+        if !dimmed && !watchers.isEmpty {
+            if (thermal == .serious || thermal == .critical) && idle > 15 { dimmed = true }
+            else if (thermal == .fair || settings.coolMode) && idle > 30 { dimmed = true }
         }
-        if want != nil && want! >= settings.fps { want = nil }
-        guard want != thermalCap else { return }
-        thermalCap = want
-        notice = want.map { "iPhone nóng — tạm hạ còn \($0) khung/giây, mát lại sẽ tự trả về \(settings.fps)" }
-            ?? "iPhone đã mát — trả lại \(settings.fps) khung/giây"
+        let target: Int
+        switch thermal {
+        case .critical: target = 2
+        case .serious: target = 1
+        default: target = 0
+        }
+        if target >= heatFromThermal {
+            heatFromThermal = target
+            coolerSince = nil
+        } else {
+            if coolerSince == nil { coolerSince = Date() }
+            if let c = coolerSince, Date().timeIntervalSince(c) >= 180 { heatFromThermal = target; coolerSince = nil }
+        }
+        let want = max(heatFromThermal, settings.coolMode ? 1 : 0)
+        camera.vision.heat = want
+        guard want != heat else { return }
+        let was = heat
+        heat = want
+        switch want {
+        case 2: notice = "iPhone QUÁ NÓNG — tạm hạ 720p 30 khung/giây, ngừng quét người. Mát lại sẽ tự trả về."
+        case 1: notice = settings.coolMode && heatFromThermal == 0
+            ? "Chế độ ngoài trời: 30 khung/giây, ≤ 1080p, tiết kiệm điện"
+            : "iPhone nóng — tạm hạ 30 khung/giây, ≤ 1080p. Mát lại sẽ tự trả về."
+        default: notice = "iPhone đã mát — trả lại \(settings.resolution.label) \(settings.fps) khung/giây"
+        }
+        AppLog.log("nhiệt", "giảm tải mức \(was) → \(want): \(notice ?? "")")
         let z = zoom, l = locked
         applyAll()
         // Giữ khung hình người dùng đã chỉnh
         if z > 1.01 { setZoom(z) }
         if l { toggleLock() }
+    }
+
+    /// Cài đặt thực chạy sau khi giảm tải vì nóng.
+    private func effective(_ s0: StreamSettings) -> StreamSettings {
+        var s = s0
+        if heat >= 1 {
+            s.fps = min(s.fps, 30)
+            if s.resolution == .p2160 { s.resolution = .p1080 }
+            s.bitrateMbps = min(s.bitrateMbps, 10)
+        }
+        if heat >= 2 {
+            if s.resolution == .p1080, caps[.p720] != nil { s.resolution = .p720 }
+            s.bitrateMbps = min(s.bitrateMbps, 8)
+        }
+        return s
     }
 
     // MARK: - Cấu hình
@@ -259,10 +343,14 @@ final class AppModel: ObservableObject {
         frames.showClock = s.showClock
         if s.rotated != old.rotated { camera.setFlipped(s.rotated) }
         aac.gain = s.mic == .court ? 2 : 1
+        if s.coolMode != old.coolMode {
+            AppLog.log("nhiệt", s.coolMode ? "bật chế độ ngoài trời" : "tắt chế độ ngoài trời")
+            DispatchQueue.main.async { [weak self] in self?.thermalStep() }
+        }
         if s.resolution != old.resolution || s.fps != old.fps || s.lens != old.lens || s.audio != old.audio || s.mic != old.mic {
             applyAll()
         } else {
-            if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: s.bitrateMbps) }
+            if s.bitrateMbps != old.bitrateMbps { encoder.configure(fps: activeFps > 0 ? activeFps : s.fps, bitrateMbps: effective(s).bitrateMbps) }
             if s.shutterDenom != old.shutterDenom || s.isoValue != old.isoValue {
                 camera.setManual(shutterDenom: s.shutterDenom, iso: s.isoValue)
             }
@@ -271,8 +359,8 @@ final class AppModel: ObservableObject {
     }
 
     private func applyAll() {
-        var s = settings
-        if let c = thermalCap { s.fps = min(s.fps, c) }
+        let s = effective(settings)
+        encoder.powerSave = heat >= 1
         locked = false
         zoom = 1
         if !s.audio {
@@ -286,6 +374,9 @@ final class AppModel: ObservableObject {
         camera.apply(s) { [weak self] r in
             guard let self else { return }
             self.appliedAt = Date()
+            AppLog.log("camera", "quay \(r.width)×\(r.height) \(r.fps) khung/giây \(s.bitrateMbps) Mbps · \(s.lens.label) · sáng \(s.light.label)" +
+                (self.heat > 0 ? " (giảm tải mức \(self.heat), cài đặt: \(self.settings.resolution.label) \(self.settings.fps))" : "") +
+                (r.error.map { " · ⚠ LỖI: \($0)" } ?? ""))
             self.cameraError = r.error ?? self.notice
             self.notice = nil
             self.activeFps = r.fps
@@ -369,11 +460,20 @@ final class AppModel: ObservableObject {
         case ("GET", "/status"):
             return (200, statusJSON())
         case ("POST", "/settings"):
+            AppLog.log("tablet", "đổi cài đặt: \(body)")
             applyRemote(body)
             return (200, statusJSON())
         case ("POST", "/action"):
+            AppLog.log("tablet", "lệnh: \(body)")
             runAction(body)
             return (200, statusJSON())
+        case ("POST", "/vision"):
+            // Tablet hỏi kết quả quét người (xem VisionScanner)
+            if let c = body["court"] as? [Double] { camera.vision.setCourt(c.map { Float($0) }) }
+            return (200, camera.vision.reply(after: (body["after"] as? Int) ?? 0))
+        case ("GET", "/log"):
+            // Tablet lấy nhật ký iPhone (để gửi Claude xem khi có lỗi)
+            return (200, ["name": settings.name, "status": statusLine(), "text": AppLog.tail()])
         default:
             return (404, ["error": "not found"])
         }
@@ -406,9 +506,9 @@ final class AppModel: ObservableObject {
 
     /// Ngày bản app (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
     #if VARCAM_LITE
-    static let build = "2026-12-10 Lite"
+    static let build = "2026-12-14 Lite"
     #else
-    static let build = "2026-12-10"
+    static let build = "2026-12-14"
     #endif
 
     private func num(_ v: Any?) -> Double? {
@@ -431,6 +531,7 @@ final class AppModel: ObservableObject {
             if let c = b["clock"] as? Bool { s.clock = c }
             if let r = b["rotate180"] as? Bool { s.rotate180 = r }
             if let g = b["grid"] as? Bool { s.grid = g }
+            if let c = b["cool"] as? Bool { s.cool = c }
         }
     }
 
@@ -505,7 +606,9 @@ final class AppModel: ObservableObject {
             "battery": Double(battery),
             "charging": charging,
             "thermal": thermalText,
-            "thermalCapFps": thermalCap ?? 0,
+            "thermalCapFps": heat > 0 ? 30 : 0,
+            "heat": heat,
+            "cool": s.coolMode,
             "fpsNow": fps,
             "mbpsNow": mbps,
             "activeSize": activeSize,

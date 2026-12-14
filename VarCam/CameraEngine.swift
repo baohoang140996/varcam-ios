@@ -235,6 +235,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private let flicker = FlickerDetector()
     // ---- Chống cháy sáng ----
     private let highlight = HighlightMeter()
+    /// Quét người + tư thế cho tablet tính điểm (chỉ chạy khi tablet đang hỏi).
+    let vision = VisionScanner()
     /// Bù sáng hiện tại (EV, ≤ 0): âm = đang hạ sáng để giữ chi tiết vùng sáng.
     private var evBias: Float = 0
     /// Bù sáng hiện tại để báo lên tablet.
@@ -677,6 +679,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
                 if flicker.active { flicker.feed(pb) }
                 highlight.feed(pb)
+                vision.feed(pb)
             }
             onVideo?(sampleBuffer)
         } else {

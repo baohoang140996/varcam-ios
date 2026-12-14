@@ -140,6 +140,7 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         var chips = ["\(m.fps) fps", String(format: "%.1f Mbps", m.mbps)]
         if m.battery >= 0 { chips.append("\(m.charging ? "⚡︎" : "")\(Int(m.battery * 100))%") }
         if m.thermal == .serious || m.thermal == .critical { chips.append("Máy nóng") }
+        else if m.heat > 0 { chips.append(m.settings.coolMode ? "Ngoài trời" : "Giảm tải") }
         statsLabel.text = chips.joined(separator: " · ")
         statsLabel.textColor = (m.thermal == .serious || m.thermal == .critical || (m.battery >= 0 && m.battery < 0.2 && !m.charging)) ? .varRed : .varText
 
@@ -148,9 +149,9 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         if let e = m.cameraError { warns.append(e) }
         if let e = m.serverError, !m.listening { warns.append(e) }
         if m.thermal == .critical {
-            warns.append("iPhone quá nóng — che nắng, tháo ốp, hạ xuống 30 khung/giây.")
+            warns.append("iPhone QUÁ NÓNG — app đã tự hạ 720p 30 khung/giây. Che nắng, tháo ốp.")
         } else if m.thermal == .serious {
-            warns.append("iPhone đang nóng. Nên che nắng hoặc hạ xuống 30 khung/giây.")
+            warns.append("iPhone đang nóng — app đã tự hạ 30 khung/giây. Nên che nắng, tháo ốp.")
         }
         if m.ips.isEmpty { warns.append("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet.") }
         warnLabel.text = warns.map { "⚠︎ " + $0 }.joined(separator: "\n")
@@ -358,6 +359,19 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         add(SwitchRow("Chèn giờ vào góc phải hình", s.showClock) { [weak self] v in self?.model.update { $0.clock = v } })
         add(SwitchRow("Lưới căn khung", s.grid) { [weak self] v in self?.model.update { $0.grid = v } })
         add(SwitchRow("Xoay hình 180°", s.rotated) { [weak self] v in self?.model.update { $0.rotate180 = v } })
+
+        add(sectionLabel("MÁY NÓNG / NGOÀI TRỜI"))
+        add(SwitchRow("Chế độ ngoài trời (mát máy)", s.coolMode) { [weak self] v in self?.model.update { $0.cool = v } })
+        add(hint("Luôn quay 30 khung/giây, tối đa 1080p 10 Mbps, tự tắt màn hình sau 30 giây. Không bật thì app vẫn tự giảm khi iPhone báo nóng."))
+
+        add(sectionLabel("NHẬT KÝ"))
+        let logBtn = ActionButton("⤴︎ Xuất nhật ký để gửi Claude", size: 14) { [weak self] in
+            guard let self else { return }
+            AppLog.share(name: self.model.settings.name, status: self.model.statusLine(), from: self.panel)
+        }
+        logBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        add(logBtn)
+        add(hint("Khi có lỗi: bấm nút trên → gửi qua Zalo / Messenger / Mail. Nhật ký giữ 7 ngày."))
 
         add(hint("VarCam Lite bản \(AppModel.build) · dành cho iPhone iOS 12 (5s, 6, 6 Plus).\n• Cắm sạc liên tục, tháo ốp, tránh nắng.\n• Chạm vào vạch sân để lấy nét, chạm và giữ để khoá nét & sáng."))
         view.setNeedsLayout()
