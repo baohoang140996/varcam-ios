@@ -14,6 +14,8 @@ final class H264Encoder {
     }
 
     var onFrame: ((Frame) -> Void)?
+    /// Đổi giờ khung sang đồng hồ chính của iPhone (CameraEngine.hostTime).
+    var toHost: ((CMTime) -> CMTime)?
     /// SPS, PPS, rộng, cao — gọi mỗi khi bộ tham số đổi.
     var onFormat: ((RTSPServer.Video) -> Void)?
 
@@ -120,7 +122,8 @@ final class H264Encoder {
         }
         let s = session
         let gen = generation
-        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let raw = CMSampleBufferGetPresentationTimeStamp(sb)
+        let pts = toHost?(raw) ?? raw
         var key = forceKey || !lastKeyPts.isValid || CMTimeGetSeconds(CMTimeSubtract(pts, lastKeyPts)) >= H264Encoder.keyInterval - 0.004
         if CMTimeCompare(pts, lastKeyPts) < 0 { key = true }
         if key {

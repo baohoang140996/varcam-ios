@@ -7,6 +7,8 @@ final class AACEncoder {
     var onFormat: ((RTSPServer.Audio) -> Void)?
     /// Khung AAC thô + thời điểm chụp (đơn vị mẫu).
     var onPacket: (([UInt8], Int64) -> Void)?
+    /// Đổi giờ tiếng sang đồng hồ chính của iPhone (CameraEngine.hostTime).
+    var toHost: ((CMTime) -> CMTime)?
 
     private static let rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000]
     private static let frameSize = 1024
@@ -50,13 +52,17 @@ final class AACEncoder {
         guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(frames),
                                                            into: buf.mutableAudioBufferList) == noErr else { return }
 
-        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let raw = CMSampleBufferGetPresentationTimeStamp(sb)
+        let pts = toHost?(raw) ?? raw
         let start = CMTimeConvertScale(pts, timescale: CMTimeScale(rate), method: .default).value
         let expected = fifoStart + Int64(fifo.count)
         if fifo.isEmpty || abs(start - expected) > Int64(rate / 20) {
             // Lần đầu hoặc bị ngắt quãng → lấy lại mốc từ đồng hồ
             fifo.removeAll()
             fifoStart = start
+        } else if abs(start - expected) > Int64(rate / 200) {
+            // Mạch tiếng trôi dần so với đồng hồ chính → kéo mốc theo từng chút, không để nhảy cóc 50 ms
+            fifoStart += (start - expected) / 32
         }
         appendMono(buf, format: inFmt, frames: frames)
         while fifo.count >= AACEncoder.frameSize { encodeChunk() }

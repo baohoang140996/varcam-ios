@@ -116,7 +116,8 @@ final class VisionScanner {
         #else
         let ok = true
         #endif
-        return ["ok": ok, "heat": heatLevel, "now": now, "seq": seq, "costMs": costMs, "rate": Double(runs.count) / 5.0, "frames": out]
+        // pts = "host": giờ đóng trong khung hình cùng đồng hồ với "now" (tablet chỉ canh giờ theo iPhone khi có dòng này)
+        return ["ok": ok, "pts": "host", "heat": heatLevel, "now": now, "seq": seq, "costMs": costMs, "rate": Double(runs.count) / 5.0, "frames": out]
     }
 
     #if !VARCAM_LITE

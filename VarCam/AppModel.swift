@@ -94,6 +94,9 @@ final class AppModel: ObservableObject {
         }
         // Tắt tiếng = gỡ mic khỏi phiên quay, nên ở đây không cần kiểm tra lại
         camera.onAudio = { sb in aac.append(sb) }
+        let cam = camera
+        encoder.toHost = { [unowned cam] t in cam.hostTime(t) }
+        aac.toHost = { [unowned cam] t in cam.hostTime(t) }
         encoder.onFormat = { v in srv.setVideo(v) }
         encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
         server.onNeedKeyframe = { enc.requestKeyframe() }

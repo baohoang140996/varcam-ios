@@ -673,6 +673,17 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // MARK: - Dữ liệu
 
+    /// Đổi giờ của khung hình / tiếng sang đồng hồ chính của iPhone (CACurrentMediaTime — giờ trả cho tablet ở /vision).
+    /// Khi có mic, phiên quay đóng giờ theo đồng hồ của mạch tiếng, trôi vài ms mỗi phút so với đồng hồ chính
+    /// (đo 15/12: ~3 ms/phút) → tablet canh các camera lệch dần. Hình và tiếng cùng đổi nên vẫn khớp nhau.
+    func hostTime(_ t: CMTime) -> CMTime {
+        let clock: CMClock?
+        if #available(iOS 15.4, *) { clock = session.synchronizationClock } else { clock = session.masterClock }
+        guard let clock, t.isValid else { return t }
+        let h = CMSyncConvertTime(t, from: clock, to: CMClockGetHostTimeClock())
+        return h.isNumeric ? h : t
+    }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOut {
             // Đo nháy trước khi chèn giờ vào hình
