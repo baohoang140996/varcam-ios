@@ -131,7 +131,7 @@ final class ControlServer {
         DispatchQueue.main.sync {
             let pin = self.pinProvider?() ?? ""
             if req.path == "/ping" {
-                json = ["ok": true]
+                json = ["ok": true, "model": AppLog.model()]
             } else if !pin.isEmpty && req.headers["x-varcam-pin"] != pin {
                 code = 401
                 json = ["error": "pin"]
