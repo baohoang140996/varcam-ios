@@ -141,7 +141,7 @@ struct ContentView: View {
             if let e = model.cameraError { banner(e, .varAmber) }
             if let e = model.serverError, !model.listening { banner(e, .varRed) }
             if model.thermal == .critical {
-                banner("iPhone QUÁ NÓNG — app đã tự hạ 720p 30 khung/giây. Che nắng, tháo ốp, rút sạc nếu pin còn nhiều.", .varRed)
+                banner("iPhone QUÁ NÓNG — vẫn giữ độ nét đã chọn, tạm hạ bitrate. Che nắng, tháo ốp, rút sạc nếu pin còn nhiều.", .varRed)
             } else if model.thermal == .serious {
                 banner("iPhone đang nóng — app đã tự hạ 30 khung/giây. Nên che nắng, tháo ốp.", .varAmber)
             }

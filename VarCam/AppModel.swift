@@ -266,7 +266,7 @@ final class AppModel: ObservableObject {
       - mức 1 — máy NÓNG, hoặc bật "Chế độ ngoài trời": 4K → 1080p, ≤ 8 Mbps, mã hoá tiết kiệm điện, quét người cho tablet
         thưa lại (3 lần/giây), để yên 15–30 giây là tắt màn hình. GIỮ 60 khung/giây (người dùng 14/12: luôn gửi 1080p60);
         chỉ Chế độ ngoài trời mới hạ 30 khung/giây;
-      - mức 2 — QUÁ NÓNG: 30 khung/giây, thêm 720p, ≤ 8 Mbps, ngừng quét người (tablet tự quét thay).
+      - mức 2 — QUÁ NÓNG: GIỮ độ phân giải + khung hình đã chọn (người dùng 17/12), ≤ 6 Mbps, ngừng quét người (tablet tự quét thay).
      Lên mức ngay khi nóng; xuống mức chỉ khi đã mát hơn liên tục 3 phút (tránh bật tắt liên tục). Giữ zoom và khoá sáng.
      */
     private func thermalStep() {
@@ -297,7 +297,7 @@ final class AppModel: ObservableObject {
         let was = heat
         heat = want
         switch want {
-        case 2: notice = "iPhone QUÁ NÓNG — tạm hạ 720p 30 khung/giây, ngừng quét người. Mát lại sẽ tự trả về."
+        case 2: notice = "iPhone QUÁ NÓNG — giữ \(settings.resolution.label) \(settings.fps) khung/giây, tạm hạ ≤ 6 Mbps, ngừng quét người. Nên che nắng / quạt cho máy."
         case 1: notice = settings.coolMode && heatFromThermal == 0
             ? "Chế độ ngoài trời: 30 khung/giây, ≤ 1080p, tiết kiệm điện"
             : "iPhone nóng — tạm hạ ≤ 8 Mbps, quét người thưa lại (vẫn 60 khung/giây). Mát lại sẽ tự trả về."
@@ -322,9 +322,9 @@ final class AppModel: ObservableObject {
             s.bitrateMbps = min(s.bitrateMbps, 8)
         }
         if heat >= 2 {
-            s.fps = min(s.fps, 30)
-            if s.resolution == .p1080, caps[.p720] != nil { s.resolution = .p720 }
-            s.bitrateMbps = min(s.bitrateMbps, 8)
+            // Người dùng 17/12: không bao giờ tự hạ độ phân giải / khung hình đã chọn (chiều 17/12 iPhone 11 tự xuống 720p30,
+            // không chấp nhận). Quá nóng chỉ hạ bitrate, ngừng quét người, tắt màn hình.
+            s.bitrateMbps = min(s.bitrateMbps, 6)
         }
         return s
     }
@@ -620,7 +620,7 @@ final class AppModel: ObservableObject {
             "battery": Double(battery),
             "charging": charging,
             "thermal": thermalText,
-            "thermalCapFps": heat >= 2 || (heat >= 1 && settings.coolMode) ? 30 : 0,
+            "thermalCapFps": heat >= 1 && settings.coolMode ? 30 : 0,
             "heat": heat,
             "cool": s.coolMode,
             "fpsNow": fps,
