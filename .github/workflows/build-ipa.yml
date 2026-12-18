@@ -38,17 +38,17 @@ jobs:
           path: VarCam-unsigned.ipa
 
   # Bản Lite cho iPhone iOS 12 — job riêng để lỗi ở bản Lite không chặn bản thường
+  # PHẢI là macos-15 (Sequoia) + Xcode 16.4: app dựng trên macOS 26 (Tahoe) bị báo là không mở được trên iOS 12
+  # (developer.apple.com/forums/thread/811217, 820791)
   build-lite:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Chọn Xcode còn hỗ trợ iOS 12
+      - name: Chọn Xcode 16.4 (còn hỗ trợ iOS 12)
         run: |
-          ls -d /Applications/Xcode*.app
-          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
-          xcodebuild -version
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          sw_vers -productVersion; xcodebuild -version
 
       - name: Cài XcodeGen
         run: brew install xcodegen
