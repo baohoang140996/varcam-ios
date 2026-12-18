@@ -252,7 +252,12 @@ struct LiveSheet: View {
         } else if live.fbUser != nil {
             note("Chưa có Fanpage nào được cấp quyền — bấm Đăng nhập lại và chọn trang ở bước \"Chọn trang\".", .varAmber)
         }
-        hint("Bấm BẮT ĐẦU LIVE là tự tạo buổi live trên Fanpage và lên sóng ngay. Đăng nhập bằng số điện thoại / email + mật khẩu Facebook (nút \"Tiếp tục với Google\" không dùng được trong app).")
+        HStack {
+            Spacer()
+            Button("Đăng nhập bằng mật khẩu thay vì app Facebook") { live.loginFacebookWeb() }
+                .font(.system(size: 12)).foregroundColor(.varMuted).disabled(live.busy || live.isOn)
+        }
+        hint("Bấm Đăng nhập Facebook sẽ mở app Facebook để xác nhận liên kết rồi tự quay lại VarCam (máy không có app Facebook thì mở trang đăng nhập). Bấm BẮT ĐẦU LIVE là tự tạo buổi live trên Fanpage và lên sóng ngay.")
     }
 
     // MARK: - YouTube

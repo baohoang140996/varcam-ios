@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 /// Live trực tiếp từ iPhone lên Facebook (Fanpage) hoặc YouTube, không cần tablet / Mac:
 /// đăng nhập, tạo buổi live, nối AppModel để đẩy hình 1080p 30 khung/giây, theo dõi, kết thúc.
@@ -176,10 +177,43 @@ final class DirectLiveController: ObservableObject {
 
     // MARK: - Đăng nhập Facebook
 
+    /// Mã đối chiếu của lần mở app Facebook đang chờ kết quả.
+    private var fbAppState: String?
+
+    /// Đăng nhập Facebook: có app Facebook thì mở app đó để xác nhận liên kết; không có thì mở trang đăng nhập trong VarCam.
     func loginFacebook() {
         guard !isOn, !busy else { return }
         error = nil
+        let state = UUID().uuidString
+        guard let u = facebook.appLoginURL(state: state), let probe = URL(string: "fbauth2://"),
+              UIApplication.shared.canOpenURL(probe) else { return loginFacebookWeb() }
+        fbAppState = state
+        UIApplication.shared.open(u) { [weak self] ok in
+            guard let self, !ok else { return }
+            self.fbAppState = nil
+            AppLog.log("live", "không mở được app Facebook → mở trang đăng nhập")
+            self.loginFacebookWeb()
+        }
+        AppLog.log("live", "mở app Facebook để xác nhận liên kết")
+    }
+
+    /// Đăng nhập bằng trang Facebook trong VarCam (số điện thoại / email + mật khẩu).
+    func loginFacebookWeb() {
+        guard !isOn, !busy else { return }
+        error = nil
+        fbAppState = nil
         showFacebookLogin = true
+    }
+
+    /// App Facebook mở lại VarCam sau khi xác nhận. Trả về true nếu đúng là kết quả đăng nhập.
+    @discardableResult
+    func handleOpenURL(_ u: URL) -> Bool {
+        guard let r = FacebookAPI.parse(appCallback: u, state: fbAppState ?? "") else { return false }
+        guard fbAppState != nil else { return true } // không có lần đăng nhập nào đang chờ: bỏ qua
+        fbAppState = nil
+        AppLog.log("live", "app Facebook trả kết quả đăng nhập")
+        facebookRedirect(r)
+        return true
     }
 
     /// Trang đăng nhập Facebook trả về token (hoặc câu lỗi).

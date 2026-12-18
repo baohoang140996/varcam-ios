@@ -32,6 +32,22 @@
 	<string>VAR Cam gửi kèm tiếng sân cho buổi phát live.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>VAR Cam cần mạng nội bộ để tablet VAR Pickleball tìm thấy và nhận hình từ iPhone.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>facebook-login</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fb1945131299802945</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>fbauth2</string>
+		<string>fbapi</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_varcam._tcp</string>

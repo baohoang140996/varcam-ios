@@ -11,6 +11,11 @@ final class FacebookAPI {
     static let appId = "1945131299802945"
     static let configId = "1621211809221931"
     static let redirect = "https://localhost/varcheck-fb"
+    /// Đăng nhập qua app Facebook (chuyển app): app Facebook trả kết quả về địa chỉ riêng của VarCam fb<mã ứng dụng>://authorize.
+    /// Cần khai báo trong Info.plist (CFBundleURLTypes + LSApplicationQueriesSchemes fbauth2) và mã gói com.varcheck.varcam
+    /// trong mục iOS của ứng dụng trên Meta for Developers.
+    static let appScheme = "fb" + appId
+    static let appRedirect = appScheme + "://authorize/"
 
     struct Page: Codable {
         let id: String
@@ -70,6 +75,34 @@ final class FacebookAPI {
     func loginURL(state: String, display: String = "touch") -> URL? {
         URL(string: dialog + "?" + AccountHTTP.form(["client_id": Self.appId, "redirect_uri": Self.redirect, "response_type": "token",
                                                      "config_id": Self.configId, "display": display, "state": state]))
+    }
+
+    /// Mở app Facebook để xác nhận liên kết (cùng tham số như Facebook SDK dùng khi chuyển app).
+    func appLoginURL(state: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = "fbauth2"
+        c.host = "authorize"
+        c.queryItems = ["client_id": Self.appId, "redirect_uri": Self.appRedirect, "response_type": "token",
+                        "config_id": Self.configId, "display": "touch", "sdk": "ios", "return_scopes": "true",
+                        "fbapp_pres": "1", "state": state].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return c.url
+    }
+
+    /// App Facebook mở lại VarCam bằng fb<mã>://authorize… (nil = không phải địa chỉ đó).
+    static func parse(appCallback u: URL, state: String) -> Result<Token, AccountError>? {
+        guard u.scheme?.lowercased() == appScheme, u.host == "authorize", let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        func items(_ q: String?) -> [String: String] {
+            var x = URLComponents()
+            x.percentEncodedQuery = q?.replacingOccurrences(of: "+", with: "%20")
+            return Dictionary((x.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        }
+        let p = items(c.percentEncodedQuery).merging(items(c.percentEncodedFragment)) { _, f in f }
+        if let t = p["access_token"], !t.isEmpty {
+            guard p["state"] == nil || p["state"] == state else { return .failure(AccountError("Kết quả đăng nhập không khớp — bấm Đăng nhập lại.")) }
+            return .success(Token(value: t, seconds: p["expires_in"].flatMap(Double.init) ?? 0))
+        }
+        let why = p["error_message"] ?? p["error_description"] ?? p["error_reason"] ?? p["error"]
+        return .failure(AccountError(why.map { "Facebook báo: \($0)" } ?? "Bạn đã huỷ hoặc chưa cho phép quyền."))
     }
 
     /// Địa chỉ trang đang chuyển tới có phải là lúc Facebook trả kết quả không (nil = không phải).

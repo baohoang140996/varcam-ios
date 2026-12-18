@@ -10,6 +10,7 @@ struct VarCamApp: App {
             ContentView()
                 .environmentObject(model)
                 .onAppear { model.start() }
+                .onOpenURL { model.live.handleOpenURL($0) }
         }
         .onChange(of: phase) { p in
             switch p {
