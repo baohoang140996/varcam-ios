@@ -20,7 +20,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.6"
+        MARKETING_VERSION: "1.7"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         ENABLE_BITCODE: NO
@@ -36,6 +36,14 @@ targets:
           - ContentView.swift
           - VarCamApp.swift
           - CameraPreview.swift
+          # Live trực tiếp (Facebook / YouTube): cần iOS 15 (async/await, SwiftUI) → chỉ có ở bản thường
+          - RTMP.swift
+          - DirectLive.swift
+          - DirectLiveController.swift
+          - LiveAccounts.swift
+          - FacebookAPI.swift
+          - YouTubeAPI.swift
+          - LiveSheet.swift
       - path: VarCamLite
         excludes:
           - Info.plist

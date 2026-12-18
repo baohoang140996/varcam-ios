@@ -18,6 +18,8 @@ extension Color {
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var showSettings = false
+    /// Bảng Live trực tiếp (Facebook / YouTube từ iPhone).
+    @State private var showLive = false
     /// Thẻ địa chỉ đầy đủ (hướng dẫn kết nối). nil = tự động: mở khi chưa có tablet, gọn khi đang phát.
     @State private var infoExpanded: Bool? = nil
 
@@ -35,6 +37,8 @@ struct ContentView: View {
                     // Chừa góc trên bên phải cho dòng giờ trong hình
                     HStack(alignment: .top, spacing: 6) {
                         stats
+                        // Live trực tiếp lên Facebook / YouTube (đang live: huy hiệu đỏ ● LIVE)
+                        LiveButton(live: model.live) { showLive = true }
                         // Xoay hình 180° (iPhone gắn ngược / đang khoá xoay màn hình)
                         Button { model.toggleRotate() } label: {
                             Image(systemName: "rotate.right")
@@ -81,7 +85,10 @@ struct ContentView: View {
         // Lúc mở Cài đặt: tắt cử chỉ này (DragGesture khoảng cách 0 ở gốc chặn cuộn ScrollView trên iOS 17–18: iPhone 11 không kéo
         // xuống được) — chỉ giữ cử chỉ của các nút/thanh cuộn bên trong; vẫn tính giờ tự tắt màn hình bằng hẹn giờ bên dưới.
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.poke() }, including: showSettings ? .subviews : .all)
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in if showSettings { model.poke() } }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in if showSettings || showLive { model.poke() } }
+        .sheet(isPresented: $showLive) {
+            LiveSheet(live: model.live, onClose: { showLive = false }).environmentObject(model)
+        }
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
     }
@@ -249,6 +256,7 @@ struct ContentView: View {
                     Text(model.watchers.isEmpty ? "VAR Cam đang chờ tablet" : "VAR Cam đang phát")
                         .font(.system(size: 14, weight: .semibold))
                 }
+                LiveBadge(live: model.live)
                 Text("Màn hình tối để đỡ nóng và tốn pin (tự tắt sau \(Int(AppModel.autoDimSeconds)) giây không chạm) · chạm để mở lại")
                     .font(.system(size: 12))
             }

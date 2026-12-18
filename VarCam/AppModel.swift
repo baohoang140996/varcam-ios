@@ -68,6 +68,16 @@ final class AppModel: ObservableObject {
     private let control = ControlServer()
     private var timer: Timer?
     private var started = false
+    /// Đang live trực tiếp (Facebook / YouTube từ iPhone): ép 1080p 30 khung/giây và bitrate này (Mbps); nil = không live.
+    private(set) var directLiveMbps: Int?
+    /// Số khung/giây khi live trực tiếp: YouTube 60, Facebook 30.
+    private(set) var directLiveFps = 30
+    #if !VARCAM_LITE
+    /// Live trực tiếp lên Facebook / YouTube, không cần tablet / Mac.
+    let live = DirectLiveController()
+    /// Chép hình/tiếng đã mã hoá sang buổi live trực tiếp (cùng bộ mã hoá gửi tablet, không mã hoá thêm lần nữa).
+    private let liveTap = LiveTap()
+    #endif
 
     init() {
         AppLog.start()
@@ -98,13 +108,37 @@ final class AppModel: ObservableObject {
         encoder.toHost = { [unowned cam] t in cam.hostTime(t) }
         aac.toHost = { [unowned cam] t in cam.hostTime(t) }
         encoder.onFormat = { v in srv.setVideo(v) }
-        encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
         server.onNeedKeyframe = { enc.requestKeyframe() }
+        #if VARCAM_LITE
+        encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
         aac.onFormat = { [weak self] a in
             srv.setAudio(a)
             DispatchQueue.main.async { self?.hasAudio = true }
         }
         aac.onPacket = { bytes, ts in srv.pushAudio(bytes, ts: ts) }
+        #else
+        // Gửi tablet (RTSP) và, khi đang live trực tiếp, cả lên Facebook / YouTube (RTMP)
+        let tap = liveTap
+        encoder.onFrame = { f in
+            srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key)
+            tap.video(nals: f.nals, ts90k: f.ts90k, key: f.key)
+        }
+        aac.onFormat = { [weak self] a in
+            srv.setAudio(a)
+            tap.setAudio(rate: a.rate, config: a.config)
+            DispatchQueue.main.async { self?.hasAudio = true }
+        }
+        aac.onPacket = { bytes, ts in
+            srv.pushAudio(bytes, ts: ts)
+            tap.audio(bytes, ts: ts)
+        }
+        // Người dùng 17/12: YouTube live 1080p 60 khung/giây, Facebook 1080p 30
+        live.begin = { [weak self] target, mbps in
+            guard let self else { return nil }
+            return self.beginDirectLive(target, mbps: mbps, fps: self.live.platform == .youtube ? 60 : 30)
+        }
+        live.end = { [weak self] in self?.endDirectLive() }
+        #endif
         // Không dùng mã PIN: tablet trong cùng mạng Wi-Fi điều khiển thẳng (theo yêu cầu người dùng)
         control.pinProvider = { "" }
         control.handler = { [weak self] m, p, body in
@@ -127,6 +161,44 @@ final class AppModel: ObservableObject {
             self.serverError = st.error
         }
         AppModel.current = self
+        #if !VARCAM_LITE
+        live.startup()
+        #endif
+    }
+
+    #if !VARCAM_LITE
+    // MARK: - Live trực tiếp
+
+    /// Bắt đầu đẩy hình lên Facebook / YouTube: camera chuyển 1080p 30 khung/giây + bitrate live (tablet vẫn nhận hình như cũ).
+    func beginDirectLive(_ target: RTMPTarget, mbps: Int, fps: Int) -> DirectLiveSession {
+        let s = DirectLiveSession(target: target, width: 1920, height: 1080, fps: fps, bitrateMbps: mbps)
+        directLiveFps = fps
+        let enc = encoder
+        s.onNeedKeyframe = { enc.requestKeyframe() }
+        liveTap.attach(s)
+        directLiveMbps = mbps
+        poke()
+        reapply()
+        s.start()
+        return s
+    }
+
+    /// Ngừng đẩy hình, trả lại cài đặt quay thường.
+    func endDirectLive() {
+        liveTap.attach(nil)
+        guard directLiveMbps != nil else { return }
+        directLiveMbps = nil
+        poke()
+        reapply()
+    }
+    #endif
+
+    /// Áp dụng lại cấu hình camera, giữ zoom + khoá nét/sáng người dùng đã chỉnh.
+    private func reapply() {
+        let z = zoom, l = locked
+        applyAll()
+        if z > 1.01 { setZoom(z) }
+        if l { toggleLock() }
     }
 
     // MARK: - Vòng đời
@@ -195,6 +267,7 @@ final class AppModel: ObservableObject {
     /// App chạy nền: dừng camera, bộ mã hoá và máy chủ (tablet sẽ tự kết nối lại khi app mở lại).
     func pause() {
         AppLog.cleanExit("app chạy nền / khoá máy — ngừng quay")
+        if directLiveMbps != nil { AppLog.log("live", "⚠ app chạy nền / khoá máy khi đang live — iOS ngắt camera, live bị gián đoạn tới khi mở lại app") }
         if dimmed { dimmed = false }   // trả lại độ sáng màn hình khi rời app
         camera.stop()
         encoder.invalidate()
@@ -245,7 +318,7 @@ final class AppModel: ObservableObject {
             AppLog.log("tình trạng", statusLine())
         }
         // Đang phát cho tablet mà để yên → tự tắt màn hình (hình xem trước + đèn màn hình là nguồn nóng lớn)
-        if !dimmed && !watchers.isEmpty && Date().timeIntervalSince(lastTouch) > Self.autoDimSeconds {
+        if !dimmed && (!watchers.isEmpty || directLiveMbps != nil) && Date().timeIntervalSince(lastTouch) > Self.autoDimSeconds {
             dimmed = true
         }
     }
@@ -256,7 +329,7 @@ final class AppModel: ObservableObject {
         return "\(activeSize) \(fps)/\(activeFps) khung/giây \(String(format: "%.1f", mbps)) Mbps · tablet \(watchers.count)" +
             " · pin \(battery >= 0 ? "\(Int(battery * 100))%" : "?")\(charging ? " sạc" : "") · nhiệt \(AppLog.thermalText(thermal))" +
             (heat > 0 ? " · GIẢM TẢI mức \(heat)" : "") + (settings.coolMode ? " · chế độ ngoài trời" : "") +
-            (dimmed ? " · màn hình tắt" : "") + " · RAM \(AppLog.memoryMB()) MB" +
+            (dimmed ? " · màn hình tắt" : "") + (directLiveMbps.map { " · LIVE trực tiếp \($0) Mbps" } ?? "") + " · RAM \(AppLog.memoryMB()) MB" +
             (v.active ? String(format: " · quét người %.1f lần/giây %.0f ms/lần", v.rate, v.costMs) : "") +
             (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · Nguồn điện thấp" : "")
     }
@@ -274,7 +347,7 @@ final class AppModel: ObservableObject {
         // Màn hình sáng là nguồn nóng lớn: nóng / ấm / ngoài trời mà để yên thì tắt màn hình (hình gửi đi không đổi).
         // Để yên ≥ 15–30 giây mới tắt, để người dùng vẫn mở màn hình ra chỉnh được.
         let idle = Date().timeIntervalSince(lastTouch)
-        if !dimmed && !watchers.isEmpty {
+        if !dimmed && (!watchers.isEmpty || directLiveMbps != nil) {
             if (thermal == .serious || thermal == .critical) && idle > 15 { dimmed = true }
             else if (thermal == .fair || settings.coolMode) && idle > 30 { dimmed = true }
         }
@@ -304,16 +377,20 @@ final class AppModel: ObservableObject {
         default: notice = "iPhone đã mát — trả lại \(settings.resolution.label) \(settings.fps) khung/giây"
         }
         AppLog.log("nhiệt", "giảm tải mức \(was) → \(want): \(notice ?? "")")
-        let z = zoom, l = locked
-        applyAll()
         // Giữ khung hình người dùng đã chỉnh
-        if z > 1.01 { setZoom(z) }
-        if l { toggleLock() }
+        reapply()
     }
 
     /// Cài đặt thực chạy sau khi giảm tải vì nóng.
     private func effective(_ s0: StreamSettings) -> StreamSettings {
         var s = s0
+        // Live trực tiếp từ iPhone: 1080p — YouTube 60 khung/giây, Facebook 30 khung/giây; bitrate theo lựa chọn live.
+        // Giảm tải vì nóng bên dưới vẫn hạ bitrate được.
+        if let m = directLiveMbps {
+            s.resolution = .p1080
+            s.fps = directLiveFps
+            s.bitrateMbps = m
+        }
         if heat >= 1 {
             // Người dùng 14/12: luôn gửi tablet 1080p60 → máy nóng thì giữ 60 khung/giây, chỉ hạ bitrate + quét người thưa
             // (quét người là việc thêm, bớt nó trước). Chế độ ngoài trời (người dùng tự bật) vẫn 30 khung/giây.
@@ -372,6 +449,9 @@ final class AppModel: ObservableObject {
         zoom = 1
         if !s.audio {
             server.setAudio(nil)
+            #if !VARCAM_LITE
+            liveTap.setAudio(rate: 0, config: nil)
+            #endif
             hasAudio = false
         }
         aac.reset()
@@ -522,7 +602,7 @@ final class AppModel: ObservableObject {
     #if VARCAM_LITE
     static let build = version + " · 2026-12-14 Lite"
     #else
-    static let build = version + " · 2026-12-14"
+    static let build = version + " · 2026-12-17"
     #endif
 
     private func num(_ v: Any?) -> Double? {
