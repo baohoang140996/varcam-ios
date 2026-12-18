@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import UIKit
+import AuthenticationServices
 
 /// Live trực tiếp từ iPhone lên Facebook (Fanpage) hoặc YouTube, không cần tablet / Mac:
 /// đăng nhập, tạo buổi live, nối AppModel để đẩy hình 1080p 30 khung/giây, theo dõi, kết thúc.
@@ -177,30 +178,47 @@ final class DirectLiveController: ObservableObject {
 
     // MARK: - Đăng nhập Facebook
 
-    /// Mã đối chiếu của lần mở app Facebook đang chờ kết quả.
+    /// Mã đối chiếu của lần đăng nhập Safari đang chờ kết quả.
     private var fbAppState: String?
+    private var fbSafari: ASWebAuthenticationSession?
+    private let fbAnchor = SafariAnchor()
 
-    /// Đăng nhập Facebook: có app Facebook thì mở app đó để xác nhận liên kết; không có thì mở trang đăng nhập trong VarCam.
+    /// Đăng nhập Facebook bằng Safari: dùng chung phiên Facebook đã đăng nhập trong Safari, xong tự quay lại VarCam.
     func loginFacebook() {
         guard !isOn, !busy else { return }
         error = nil
         let state = UUID().uuidString
-        guard let u = facebook.appLoginURL(state: state), let probe = URL(string: "fbauth2://"),
-              UIApplication.shared.canOpenURL(probe) else { return loginFacebookWeb() }
+        guard let u = facebook.safariLoginURL(state: state) else { return loginFacebookWeb() }
         fbAppState = state
-        UIApplication.shared.open(u) { [weak self] ok in
-            guard let self, !ok else { return }
-            self.fbAppState = nil
-            AppLog.log("live", "không mở được app Facebook → mở trang đăng nhập")
-            self.loginFacebookWeb()
+        let s = ASWebAuthenticationSession(url: u, callbackURLScheme: FacebookAPI.appScheme) { [weak self] url, err in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.fbSafari = nil
+                if let url { self.handleOpenURL(url); return }
+                self.fbAppState = nil
+                if let e = err as? ASWebAuthenticationSessionError, e.code == .canceledLogin { return }
+                self.error = "Không đăng nhập được qua Safari" + (err.map { ": \($0.localizedDescription)" } ?? "")
+                    + ". Thử lại, hoặc bấm \"Đăng nhập bằng mật khẩu\"."
+            }
         }
-        AppLog.log("live", "mở app Facebook để xác nhận liên kết")
+        s.presentationContextProvider = fbAnchor
+        s.prefersEphemeralWebBrowserSession = false // dùng chung cookie Safari: đã đăng nhập Facebook trong Safari thì chỉ cần bấm Tiếp tục
+        fbSafari = s
+        if !s.start() {
+            fbSafari = nil
+            fbAppState = nil
+            loginFacebookWeb()
+        } else {
+            AppLog.log("live", "mở Safari để đăng nhập Facebook")
+        }
     }
 
     /// Đăng nhập bằng trang Facebook trong VarCam (số điện thoại / email + mật khẩu).
     func loginFacebookWeb() {
         guard !isOn, !busy else { return }
         error = nil
+        fbSafari?.cancel()
+        fbSafari = nil
         fbAppState = nil
         showFacebookLogin = true
     }
@@ -211,7 +229,7 @@ final class DirectLiveController: ObservableObject {
         guard let r = FacebookAPI.parse(appCallback: u, state: fbAppState ?? "") else { return false }
         guard fbAppState != nil else { return true } // không có lần đăng nhập nào đang chờ: bỏ qua
         fbAppState = nil
-        AppLog.log("live", "app Facebook trả kết quả đăng nhập")
+        AppLog.log("live", "Safari trả kết quả đăng nhập Facebook")
         facebookRedirect(r)
         return true
     }
@@ -432,5 +450,13 @@ final class DirectLiveController: ObservableObject {
     var clock: String {
         let s = stats.seconds
         return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    }
+}
+
+/// Cửa sổ để Safari đăng nhập hiện lên trên.
+final class SafariAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first ?? ASPresentationAnchor()
     }
 }

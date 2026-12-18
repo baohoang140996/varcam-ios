@@ -254,10 +254,10 @@ struct LiveSheet: View {
         }
         HStack {
             Spacer()
-            Button("Đăng nhập bằng mật khẩu thay vì app Facebook") { live.loginFacebookWeb() }
+            Button("Đăng nhập bằng mật khẩu trong VarCam") { live.loginFacebookWeb() }
                 .font(.system(size: 12)).foregroundColor(.varMuted).disabled(live.busy || live.isOn)
         }
-        hint("Bấm Đăng nhập Facebook sẽ mở app Facebook để xác nhận liên kết rồi tự quay lại VarCam (máy không có app Facebook thì mở trang đăng nhập). Bấm BẮT ĐẦU LIVE là tự tạo buổi live trên Fanpage và lên sóng ngay.")
+        hint("Bấm Đăng nhập Facebook sẽ mở Safari (dùng tài khoản Facebook đã đăng nhập trong Safari), bấm Tiếp tục là tự quay lại VarCam. Bấm BẮT ĐẦU LIVE là tự tạo buổi live trên Fanpage và lên sóng ngay.")
     }
 
     // MARK: - YouTube

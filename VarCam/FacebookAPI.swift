@@ -11,9 +11,8 @@ final class FacebookAPI {
     static let appId = "1945131299802945"
     static let configId = "1621211809221931"
     static let redirect = "https://localhost/varcheck-fb"
-    /// Đăng nhập qua app Facebook (chuyển app): app Facebook trả kết quả về địa chỉ riêng của VarCam fb<mã ứng dụng>://authorize.
-    /// Cần khai báo trong Info.plist (CFBundleURLTypes + LSApplicationQueriesSchemes fbauth2) và mã gói com.varcheck.varcam
-    /// trong mục iOS của ứng dụng trên Meta for Developers.
+    /// Đăng nhập bằng Safari: Facebook trả kết quả về địa chỉ riêng của VarCam fb<mã ứng dụng>://authorize/
+    /// (ASWebAuthenticationSession bắt lại). Cần mã gói com.varcheck.varcam trong mục iOS của ứng dụng trên Meta for Developers.
     static let appScheme = "fb" + appId
     static let appRedirect = appScheme + "://authorize/"
 
@@ -72,23 +71,17 @@ final class FacebookAPI {
 
     // MARK: Đăng nhập
 
-    func loginURL(state: String, display: String = "touch") -> URL? {
-        URL(string: dialog + "?" + AccountHTTP.form(["client_id": Self.appId, "redirect_uri": Self.redirect, "response_type": "token",
-                                                     "config_id": Self.configId, "display": display, "state": state]))
+    func loginURL(state: String, display: String = "touch", redirect: String = FacebookAPI.redirect) -> URL? {
+        var p = ["client_id": Self.appId, "redirect_uri": redirect, "response_type": "token",
+                 "config_id": Self.configId, "display": display, "state": state]
+        if redirect == Self.appRedirect { p["sdk"] = "ios" } // địa chỉ fb<mã>:// chỉ hợp lệ khi báo là app iOS
+        return URL(string: dialog + "?" + AccountHTTP.form(p))
     }
 
-    /// Mở app Facebook để xác nhận liên kết (cùng tham số như Facebook SDK dùng khi chuyển app).
-    func appLoginURL(state: String) -> URL? {
-        var c = URLComponents()
-        c.scheme = "fbauth2"
-        c.host = "authorize"
-        c.queryItems = ["client_id": Self.appId, "redirect_uri": Self.appRedirect, "response_type": "token",
-                        "config_id": Self.configId, "display": "touch", "sdk": "ios", "return_scopes": "true",
-                        "fbapp_pres": "1", "state": state].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        return c.url
-    }
+    /// Trang đăng nhập mở bằng Safari (ASWebAuthenticationSession), trả về fb<mã>://authorize/.
+    func safariLoginURL(state: String) -> URL? { loginURL(state: state, redirect: Self.appRedirect) }
 
-    /// App Facebook mở lại VarCam bằng fb<mã>://authorize… (nil = không phải địa chỉ đó).
+    /// Safari trả kết quả về fb<mã>://authorize… (nil = không phải địa chỉ đó).
     static func parse(appCallback u: URL, state: String) -> Result<Token, AccountError>? {
         guard u.scheme?.lowercased() == appScheme, u.host == "authorize", let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
         func items(_ q: String?) -> [String: String] {
