@@ -19,6 +19,7 @@ final class FlickerDetector {
     private var prev: [Double]?
     private var skip = 0
     private var flags: [Bool] = []
+    private var tick = 0
     /// Đang trong giai đoạn thử (so với ảnh chuẩn) — chỉ vài giây đầu, sau đó chỉ so khung liền trước.
     private var probeUntil = Date.distantPast
     private var _flickering = false
@@ -52,6 +53,16 @@ final class FlickerDetector {
         let m = mode
         if m == .off { lock.unlock(); return }
         if skip > 0 { skip -= 1; lock.unlock(); return }
+        // Đỡ nóng máy: không đo mọi khung.
+        //  - ảnh chuẩn: 1/6 số khung là đủ (trung bình trượt);
+        //  - canh nháy sau giai đoạn thử: 2 khung LIỀN NHAU trong mỗi 6 khung; thấy nghi nháy là đo lại mọi khung ngay.
+        tick = (tick + 1) % 6
+        if m == .reference {
+            if tick != 0 { lock.unlock(); return }
+        } else if Date() >= probeUntil && flags.count >= 6 && !flags.contains(true) {
+            if tick > 1 { lock.unlock(); return }
+            if tick == 0 { prev = nil }
+        }
         lock.unlock()
 
         guard let p = profile(pb) else { return }
@@ -68,6 +79,7 @@ final class FlickerDetector {
             refFrames += 1
         case .watch:
             var flag = false
+            let paired = prev != nil
             if let q = prev, median(absDiff(p, q)) > 0.022 { flag = true }
             if Date() < probeUntil && refFrames >= 10 {
                 let r = zip(p, ref).map { $0 / max($1, 1e-3) }
@@ -75,6 +87,7 @@ final class FlickerDetector {
                 if mr > 0, median(r.map { abs($0 / mr - 1) }) > 0.035 { flag = true }
             }
             prev = p
+            guard paired || flag else { return }   // khung đầu của cặp: chưa có gì để so
             flags.append(flag)
             if flags.count > 12 { flags.removeFirst(flags.count - 12) }
             _flickering = flags.count >= 6 && flags.filter { $0 }.count >= 5

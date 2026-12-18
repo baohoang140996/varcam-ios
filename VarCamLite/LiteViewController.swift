@@ -140,7 +140,7 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         var chips = ["\(m.fps) fps", String(format: "%.1f Mbps", m.mbps)]
         if m.battery >= 0 { chips.append("\(m.charging ? "⚡︎" : "")\(Int(m.battery * 100))%") }
         if m.thermal == .serious || m.thermal == .critical { chips.append("Máy nóng") }
-        else if m.heat > 0 { chips.append(m.settings.coolMode ? "Ngoài trời" : "Giảm tải") }
+        else if m.heat > 0 { chips.append("Ngoài trời") }
         statsLabel.text = chips.joined(separator: " · ")
         statsLabel.textColor = (m.thermal == .serious || m.thermal == .critical || (m.battery >= 0 && m.battery < 0.2 && !m.charging)) ? .varRed : .varText
 
@@ -149,9 +149,9 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         if let e = m.cameraError { warns.append(e) }
         if let e = m.serverError, !m.listening { warns.append(e) }
         if m.thermal == .critical {
-            warns.append("iPhone QUÁ NÓNG — app đã tự hạ 720p 30 khung/giây. Che nắng, tháo ốp.")
+            warns.append("iPhone QUÁ NÓNG — app vẫn giữ nguyên thông số đã đặt, nhưng iOS có thể tự tắt camera. Làm mát máy.")
         } else if m.thermal == .serious {
-            warns.append("iPhone đang nóng — app đã tự hạ 30 khung/giây. Nên che nắng, tháo ốp.")
+            warns.append("iPhone đang nóng — vẫn giữ nguyên thông số đã đặt. Nên làm mát máy.")
         }
         if m.ips.isEmpty { warns.append("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet.") }
         warnLabel.text = warns.map { "⚠︎ " + $0 }.joined(separator: "\n")
@@ -330,7 +330,7 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         add(PickRow(fpsList.map { "\($0)" }, selected: fpsList.firstIndex(of: s.fps)) { [weak self] i in
             self?.model.update { $0.fps = fpsList[i] }
         })
-        add(hint("Máy cũ dễ nóng: nên dùng 1080p 30 hoặc 60. Máy nóng thì hạ về 30."))
+        add(hint("Máy cũ dễ nóng: nên dùng 1080p 30 hoặc 720p 60. App không tự hạ khi nóng."))
 
         add(sectionLabel("CHẤT LƯỢNG (Mbps)"))
         let rates = [4, 6, 8, 10, 14]
@@ -360,9 +360,9 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         add(SwitchRow("Lưới căn khung", s.grid) { [weak self] v in self?.model.update { $0.grid = v } })
         add(SwitchRow("Xoay hình 180°", s.rotated) { [weak self] v in self?.model.update { $0.rotate180 = v } })
 
-        add(sectionLabel("MÁY NÓNG / NGOÀI TRỜI"))
+        add(sectionLabel("CHẾ ĐỘ NGOÀI TRỜI"))
         add(SwitchRow("Chế độ ngoài trời (mát máy)", s.coolMode) { [weak self] v in self?.model.update { $0.cool = v } })
-        add(hint("Luôn quay 30 khung/giây, tối đa 1080p 10 Mbps, tự tắt màn hình sau 30 giây. Không bật thì app vẫn tự giảm khi iPhone báo nóng."))
+        add(hint("Bật: luôn quay 30 khung/giây, tối đa 1080p 8 Mbps. Tắt: máy nóng app vẫn giữ đúng thông số đã đặt."))
 
         add(sectionLabel("NHẬT KÝ"))
         let logBtn = ActionButton("⤴︎ Xuất nhật ký để gửi Claude", size: 14) { [weak self] in

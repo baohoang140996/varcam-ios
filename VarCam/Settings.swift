@@ -122,7 +122,7 @@ struct StreamSettings: Codable, Equatable {
     var controlPin: String? = nil
     /// Xoay hình 180° (để trống = không xoay).
     var rotate180: Bool? = nil
-    /// Chế độ ngoài trời / mát máy: luôn giảm tải mức 1 (30 khung/giây, ≤ 1080p, ≤ 10 Mbps, mã hoá tiết kiệm điện).
+    /// Chế độ ngoài trời / mát máy: người dùng tự bật (30 khung/giây, ≤ 1080p, ≤ 8 Mbps, mã hoá tiết kiệm điện).
     var cool: Bool? = nil
     var coolMode: Bool { cool ?? false }
 

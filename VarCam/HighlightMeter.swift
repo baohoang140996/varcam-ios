@@ -9,6 +9,12 @@ final class HighlightMeter {
     private var _clipped: Double = 0
     private var _mean: Double = 0
     private var counter = 0
+    private var on = false
+    /// Chỉ đo khi vòng tự chỉnh sáng đang chạy (chỉnh tay / đã khoá sáng thì không ai dùng kết quả).
+    var enabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return on }
+        set { lock.lock(); on = newValue; lock.unlock() }
+    }
 
     /// Tỉ lệ điểm ảnh cháy (0…1), trung bình trượt.
     var clipped: Double { lock.lock(); defer { lock.unlock() }; return _clipped }
@@ -19,7 +25,7 @@ final class HighlightMeter {
         counter += 1
         // Đo thưa hơn khi hình lớn / nhiều khung (4K, 120 khung) để đỡ tải CPU
         let big = CVPixelBufferGetWidth(pb) > 2000
-        guard counter % (big ? 8 : 6) == 0 else { return }   // 60 khung/giây → 10 lần/giây, vòng chỉnh sáng chỉ cần 5
+        guard counter % (big ? 8 : 6) == 0, enabled else { return }   // 60 khung/giây → 10 lần/giây, vòng chỉnh sáng chỉ cần 5
         guard CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return }
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard CVPixelBufferGetPlaneCount(pb) >= 1, let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0) else { return }

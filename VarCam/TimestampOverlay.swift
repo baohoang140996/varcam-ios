@@ -13,6 +13,8 @@ final class TimestampOverlay {
         return f
     }()
     private var lastText = ""
+    private var lastSec = -1
+    private var secText = ""
     private var lastHeight = 0
     /// Mỗi điểm 2 byte: độ sáng (đã nhân alpha), alpha.
     private var mask: [UInt8] = []
@@ -23,7 +25,10 @@ final class TimestampOverlay {
         guard CVPixelBufferGetPlaneCount(pb) == 2 else { return }
         let w = CVPixelBufferGetWidth(pb)
         let h = CVPixelBufferGetHeight(pb)
-        let text = formatter.string(from: date)
+        // Đổi giờ ra chữ 1 lần mỗi giây, không phải mỗi khung
+        let sec = Int(date.timeIntervalSince1970)
+        if sec != lastSec { lastSec = sec; secText = formatter.string(from: date) }
+        let text = secText
         if text != lastText || h != lastHeight {
             render(text, frameHeight: h)
             lastText = text

@@ -42,6 +42,8 @@ final class RTSPServer {
     var onStatus: ((Status) -> Void)?
     /// Cần khung khoá ngay (tablet mới vào / vừa bỏ khung vì nghẽn). Gọi trên [queue].
     var onNeedKeyframe: (() -> Void)?
+    /// Có máy nào đang nối vào không (kể cả chưa bắt đầu xem). Gọi trên [queue].
+    var onClients: ((Bool) -> Void)?
 
     private var listener: NWListener?
     private var serviceName = ""
@@ -121,10 +123,9 @@ final class RTSPServer {
     func pushVideo(nals: [[UInt8]], ts90k: Int64, key: Bool) {
         queue.async {
             guard !self.clients.isEmpty else { return }
-            var payloads: [[UInt8]] = []
-            for n in nals { RTP.h264Payloads(n, into: &payloads) }
-            guard !payloads.isEmpty else { return }
-            let size = payloads.reduce(0) { $0 + $1.count + 16 }
+            let nals = nals.filter { !$0.isEmpty }
+            guard !nals.isEmpty else { return }
+            let size = nals.reduce(0) { $0 + $1.count + ($1.count / (RTP.maxPayload - 2) + 1) * 18 }
             let ts = UInt32(truncatingIfNeeded: ts90k)
             for c in Array(self.clients.values) {
                 guard let ch = c.videoCh else { continue }
@@ -148,10 +149,8 @@ final class RTSPServer {
                 }
                 var out = [UInt8]()
                 out.reserveCapacity(size)
-                for (i, p) in payloads.enumerated() {
-                    RTP.appendInterleaved(&out, channel: ch, pt: 96, marker: i == payloads.count - 1,
-                                          seq: c.vSeq, ts: ts, ssrc: c.vSsrc, payload: p)
-                    c.vSeq &+= 1
+                for (i, n) in nals.enumerated() {
+                    RTP.appendH264(&out, nal: n, lastNal: i == nals.count - 1, channel: ch, seq: &c.vSeq, ts: ts, ssrc: c.vSsrc)
                 }
                 self.send(c, out)
             }
@@ -464,6 +463,7 @@ final class RTSPServer {
     }
 
     private func publish() {
+        onClients?(!clients.isEmpty)
         let st = Status(listening: listening,
                         watchers: clients.values.filter { $0.playing }.map { $0.peer }.sorted(),
                         error: lastError)

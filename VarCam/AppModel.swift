@@ -38,17 +38,17 @@ final class AppModel: ObservableObject {
     /// Lần cuối người dùng chạm màn hình iPhone (để tự tắt màn hình khi để yên).
     private var lastTouch = Date()
     /// Tự tắt màn hình sau chừng này giây không chạm, khi đang phát cho tablet.
-    static let autoDimSeconds: TimeInterval = 90
+    static let autoDimSeconds: TimeInterval = 30
 
     /// Có chạm màn hình → tính lại giờ tự tắt màn hình.
     func poke() { lastTouch = Date() }
     /// AppModel đang chạy (để cửa sổ bản Lite báo có chạm).
     static weak var current: AppModel?
 
-    /// Mức giảm tải vì nóng (không lưu vào cài đặt): 0 = không; 1 = máy NÓNG hoặc bật chế độ ngoài trời (30 khung/giây,
-    /// ≤ 1080p, ≤ 10 Mbps, mã hoá tiết kiệm điện, quét người thưa); 2 = QUÁ NÓNG (thêm 720p, ≤ 8 Mbps, ngừng quét người).
+    /// 1 = người dùng tự bật "Chế độ ngoài trời" (30 khung/giây, ≤ 1080p, ≤ 8 Mbps, mã hoá tiết kiệm điện); 0 = không.
+    /// Người dùng 18/12: máy nóng KHÔNG được tự hạ thông số nào — iPhone ngoài sân đã có sò lạnh.
     @Published private(set) var heat = 0
-    /// Mức theo nhiệt độ máy (lên ngay, xuống khi đã mát liên tục 3 phút) và lúc bắt đầu mát hơn mức đang giữ.
+    /// Mức theo nhiệt độ máy, chỉ dùng để quét người thưa lại (lên ngay, xuống khi đã mát liên tục 3 phút) và lúc bắt đầu mát hơn mức đang giữ.
     private var heatFromThermal = 0
     private var coolerSince: Date?
     private var lastStatusLog = Date.distantPast
@@ -109,6 +109,8 @@ final class AppModel: ObservableObject {
         aac.toHost = { [unowned cam] t in cam.hostTime(t) }
         encoder.onFormat = { v in srv.setVideo(v) }
         server.onNeedKeyframe = { enc.requestKeyframe() }
+        // Không ai xem, không live → ngừng mã hoá (mát máy lúc chờ)
+        server.onClients = { on in enc.setClients(on) }
         #if VARCAM_LITE
         encoder.onFrame = { f in srv.pushVideo(nals: f.nals, ts90k: f.ts90k, key: f.key) }
         aac.onFormat = { [weak self] a in
@@ -175,6 +177,7 @@ final class AppModel: ObservableObject {
         directLiveFps = fps
         let enc = encoder
         s.onNeedKeyframe = { enc.requestKeyframe() }
+        enc.setLive(true)
         liveTap.attach(s)
         directLiveMbps = mbps
         poke()
@@ -186,6 +189,7 @@ final class AppModel: ObservableObject {
     /// Ngừng đẩy hình, trả lại cài đặt quay thường.
     func endDirectLive() {
         liveTap.attach(nil)
+        encoder.setLive(false)
         guard directLiveMbps != nil else { return }
         directLiveMbps = nil
         poke()
@@ -286,10 +290,12 @@ final class AppModel: ObservableObject {
     /// Lúc áp dụng cấu hình gần nhất / số giây liên tiếp chạy không nổi.
     private var appliedAt = Date()
     private var weakTicks = 0
+    private var ipTick = 0
     private var notice: String?
 
     private func tick() {
-        fps = encoder.takeFrameCount()
+        let n = encoder.takeFrameCount()
+        if fps != n { fps = n }
         // Máy không chạy nổi 4K / 120 khung (hình gần như đứng) → tự hạ về 1080p 60 để không treo
         let heavy = settings.resolution == .p2160 || settings.fps >= 120
         if heavy && started && !permissionDenied && Date().timeIntervalSince(appliedAt) > 5 {
@@ -306,12 +312,22 @@ final class AppModel: ObservableObject {
                 }
             }
         } else { weakTicks = 0 }
-        server.takeSentBytes { [weak self] b in self?.mbps = Double(b) * 8 / 1_000_000 }
-        ips = NetInfo.localIPv4()
+        // Chỉ gán khi đổi: mỗi lần gán là SwiftUI vẽ lại cả màn hình
+        server.takeSentBytes { [weak self] b in
+            let m = Double(b) * 8 / 1_000_000
+            if let self, abs(self.mbps - m) >= 0.05 { self.mbps = m }
+        }
+        ipTick += 1
+        if ips.isEmpty || ipTick % 5 == 0 {
+            let now = NetInfo.localIPv4()
+            if now != ips { ips = now }
+        }
         let dev = UIDevice.current
-        battery = dev.batteryLevel
-        charging = dev.batteryState == .charging || dev.batteryState == .full
-        thermal = ProcessInfo.processInfo.thermalState
+        let chg = dev.batteryState == .charging || dev.batteryState == .full
+        if battery != dev.batteryLevel { battery = dev.batteryLevel }
+        if charging != chg { charging = chg }
+        let t = ProcessInfo.processInfo.thermalState
+        if thermal != t { thermal = t }
         thermalStep()
         if Date().timeIntervalSince(lastStatusLog) >= 60 {
             lastStatusLog = Date()
@@ -328,19 +344,16 @@ final class AppModel: ObservableObject {
         let v = camera.vision.stats()
         return "\(activeSize) \(fps)/\(activeFps) khung/giây \(String(format: "%.1f", mbps)) Mbps · tablet \(watchers.count)" +
             " · pin \(battery >= 0 ? "\(Int(battery * 100))%" : "?")\(charging ? " sạc" : "") · nhiệt \(AppLog.thermalText(thermal))" +
-            (heat > 0 ? " · GIẢM TẢI mức \(heat)" : "") + (settings.coolMode ? " · chế độ ngoài trời" : "") +
+            (settings.coolMode ? " · chế độ ngoài trời" : "") +
             (dimmed ? " · màn hình tắt" : "") + (directLiveMbps.map { " · LIVE trực tiếp \($0) Mbps" } ?? "") + " · RAM \(AppLog.memoryMB()) MB" +
             (v.active ? String(format: " · quét người %.1f lần/giây %.0f ms/lần", v.rate, v.costMs) : "") +
             (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · Nguồn điện thấp" : "")
     }
 
     /**
-     Chống nóng (người dùng 14/12: quay ngoài trời không được nóng máy). Giảm tải theo mức [heat]:
-      - mức 1 — máy NÓNG, hoặc bật "Chế độ ngoài trời": 4K → 1080p, ≤ 8 Mbps, mã hoá tiết kiệm điện, quét người cho tablet
-        thưa lại (3 lần/giây), để yên 15–30 giây là tắt màn hình. GIỮ 60 khung/giây (người dùng 14/12: luôn gửi 1080p60);
-        chỉ Chế độ ngoài trời mới hạ 30 khung/giây;
-      - mức 2 — QUÁ NÓNG: GIỮ độ phân giải + khung hình đã chọn (người dùng 17/12), ≤ 6 Mbps, ngừng quét người (tablet tự quét thay).
-     Lên mức ngay khi nóng; xuống mức chỉ khi đã mát hơn liên tục 3 phút (tránh bật tắt liên tục). Giữ zoom và khoá sáng.
+     Máy nóng (người dùng 18/12): GIỮ NGUYÊN độ phân giải, khung hình và bitrate đã đặt, không cấu hình lại camera.
+     Chỉ bớt việc không ảnh hưởng hình gửi đi: tắt màn hình khi để yên, quét người thưa lại (quá nóng thì ngừng, tablet tự quét).
+     Chỉ "Chế độ ngoài trời" do người dùng tự bật mới hạ thông số.
      */
     private func thermalStep() {
         guard started, !permissionDenied else { return }
@@ -364,44 +377,30 @@ final class AppModel: ObservableObject {
             if coolerSince == nil { coolerSince = Date() }
             if let c = coolerSince, Date().timeIntervalSince(c) >= 180 { heatFromThermal = target; coolerSince = nil }
         }
-        let want = max(heatFromThermal, settings.coolMode ? 1 : 0)
-        camera.vision.heat = want
+        camera.vision.heat = max(heatFromThermal, settings.coolMode ? 1 : 0)
+        let want = settings.coolMode ? 1 : 0
         guard want != heat else { return }
-        let was = heat
         heat = want
-        switch want {
-        case 2: notice = "iPhone QUÁ NÓNG — giữ \(settings.resolution.label) \(settings.fps) khung/giây, tạm hạ ≤ 6 Mbps, ngừng quét người. Nên che nắng / quạt cho máy."
-        case 1: notice = settings.coolMode && heatFromThermal == 0
-            ? "Chế độ ngoài trời: 30 khung/giây, ≤ 1080p, tiết kiệm điện"
-            : "iPhone nóng — tạm hạ ≤ 8 Mbps, quét người thưa lại (vẫn 60 khung/giây). Mát lại sẽ tự trả về."
-        default: notice = "iPhone đã mát — trả lại \(settings.resolution.label) \(settings.fps) khung/giây"
-        }
-        AppLog.log("nhiệt", "giảm tải mức \(was) → \(want): \(notice ?? "")")
+        notice = want == 1 ? "Chế độ ngoài trời: 30 khung/giây, ≤ 1080p, ≤ 8 Mbps, tiết kiệm điện"
+            : "Tắt chế độ ngoài trời — \(settings.resolution.label) \(settings.fps) khung/giây \(settings.bitrateMbps) Mbps"
+        AppLog.log("nhiệt", notice ?? "")
         // Giữ khung hình người dùng đã chỉnh
         reapply()
     }
 
-    /// Cài đặt thực chạy sau khi giảm tải vì nóng.
+    /// Cài đặt thực chạy: đúng thông số đã đặt, trừ khi live trực tiếp hoặc tự bật chế độ ngoài trời.
     private func effective(_ s0: StreamSettings) -> StreamSettings {
         var s = s0
         // Live trực tiếp từ iPhone: 1080p — YouTube 60 khung/giây, Facebook 30 khung/giây; bitrate theo lựa chọn live.
-        // Giảm tải vì nóng bên dưới vẫn hạ bitrate được.
         if let m = directLiveMbps {
             s.resolution = .p1080
             s.fps = directLiveFps
             s.bitrateMbps = m
         }
-        if heat >= 1 {
-            // Người dùng 14/12: luôn gửi tablet 1080p60 → máy nóng thì giữ 60 khung/giây, chỉ hạ bitrate + quét người thưa
-            // (quét người là việc thêm, bớt nó trước). Chế độ ngoài trời (người dùng tự bật) vẫn 30 khung/giây.
-            if settings.coolMode { s.fps = min(s.fps, 30) }
+        if settings.coolMode {
+            s.fps = min(s.fps, 30)
             if s.resolution == .p2160 { s.resolution = .p1080 }
             s.bitrateMbps = min(s.bitrateMbps, 8)
-        }
-        if heat >= 2 {
-            // Người dùng 17/12: không bao giờ tự hạ độ phân giải / khung hình đã chọn (chiều 17/12 iPhone 11 tự xuống 720p30,
-            // không chấp nhận). Quá nóng chỉ hạ bitrate, ngừng quét người, tắt màn hình.
-            s.bitrateMbps = min(s.bitrateMbps, 6)
         }
         return s
     }
@@ -462,7 +461,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.appliedAt = Date()
             AppLog.log("camera", "quay \(r.width)×\(r.height) \(r.fps) khung/giây \(s.bitrateMbps) Mbps · \(s.lens.label) · sáng \(s.light.label)" +
-                (self.heat > 0 ? " (giảm tải mức \(self.heat), cài đặt: \(self.settings.resolution.label) \(self.settings.fps))" : "") +
+                (self.heat > 0 ? " (chế độ ngoài trời, cài đặt: \(self.settings.resolution.label) \(self.settings.fps))" : "") +
                 (r.error.map { " · ⚠ LỖI: \($0)" } ?? ""))
             self.cameraError = r.error ?? self.notice
             self.notice = nil
@@ -557,6 +556,7 @@ final class AppModel: ObservableObject {
         case ("POST", "/vision"):
             // Tablet hỏi kết quả quét người (xem VisionScanner)
             if let c = body["court"] as? [Double] { camera.vision.setCourt(c.map { Float($0) }) }
+            camera.vision.setPose((body["pose"] as? Bool) ?? false)
             return (200, camera.vision.reply(after: (body["after"] as? Int) ?? 0))
         case ("GET", "/log"):
             // Tablet lấy nhật ký iPhone (để gửi Claude xem khi có lỗi)
@@ -600,9 +600,9 @@ final class AppModel: ObservableObject {
     }()
     /// Phiên bản + ngày (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
     #if VARCAM_LITE
-    static let build = version + " · 2026-12-14 Lite"
+    static let build = version + " · 2026-12-18 Lite"
     #else
-    static let build = version + " · 2026-12-17"
+    static let build = version + " · 2026-12-18"
     #endif
 
     private func num(_ v: Any?) -> Double? {

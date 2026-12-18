@@ -135,7 +135,7 @@ struct ContentView: View {
             if model.thermal == .serious || model.thermal == .critical {
                 chip("Máy nóng", color: .varRed)
             } else if model.heat > 0 {
-                chip(model.settings.coolMode ? "Ngoài trời" : "Đang giảm tải", color: .varAmber)
+                chip("Ngoài trời", color: .varAmber)
             }
         }
     }
@@ -148,9 +148,9 @@ struct ContentView: View {
             if let e = model.cameraError { banner(e, .varAmber) }
             if let e = model.serverError, !model.listening { banner(e, .varRed) }
             if model.thermal == .critical {
-                banner("iPhone QUÁ NÓNG — vẫn giữ độ nét đã chọn, tạm hạ bitrate. Che nắng, tháo ốp, rút sạc nếu pin còn nhiều.", .varRed)
+                banner("iPhone QUÁ NÓNG — app vẫn giữ nguyên thông số đã đặt, nhưng iOS có thể tự tắt camera. Kiểm tra sò lạnh, che nắng.", .varRed)
             } else if model.thermal == .serious {
-                banner("iPhone đang nóng — app đã tự hạ 30 khung/giây. Nên che nắng, tháo ốp.", .varAmber)
+                banner("iPhone đang nóng — vẫn giữ nguyên thông số đã đặt. Kiểm tra sò lạnh.", .varAmber)
             }
             if model.ips.isEmpty {
                 banner("iPhone chưa vào Wi-Fi. Kết nối cùng Wi-Fi với tablet (hoặc bật Điểm truy cập cá nhân).", .varAmber)
@@ -433,11 +433,11 @@ struct SettingsPanel: View {
                     }
                 }
 
-                section("MÁY NÓNG / NGOÀI TRỜI") {
+                section("CHẾ ĐỘ NGOÀI TRỜI") {
                     toggle("Chế độ ngoài trời (mát máy)", model.settings.coolMode) { v in
                         model.update { $0.cool = v }
                     }
-                    hint("Bật khi quay ngoài trời / trời nóng: luôn quay 30 khung/giây, tối đa 1080p 8 Mbps, mã hoá tiết kiệm điện, để yên 30 giây tự tắt màn hình. Không bật thì khi iPhone báo nóng app vẫn GIỮ 60 khung/giây, chỉ hạ ≤ 8 Mbps và quét người thưa lại; quá nóng mới hạ 30 khung/giây. Mát 3 phút tự trả lại.")
+                    hint("Tắt (nên để vậy khi có sò lạnh): máy nóng app vẫn giữ đúng độ nét, khung/giây và bitrate đã đặt. Bật: luôn quay 30 khung/giây, tối đa 1080p 8 Mbps cho mát máy.")
                 }
 
                 section("NHẬT KÝ") {

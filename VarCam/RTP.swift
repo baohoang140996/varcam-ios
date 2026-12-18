@@ -6,29 +6,31 @@ enum RTP {
     /// Kích thước payload tối đa của 1 gói (giữ dưới MTU Wi-Fi để tablet ráp lại dễ).
     static let maxPayload = 1400
 
-    /// Chia 1 NAL thành các payload: NAL nhỏ gửi nguyên, NAL lớn tách FU-A.
-    static func h264Payloads(_ nal: [UInt8], into out: inout [[UInt8]]) {
+    /// Đóng gói thẳng 1 NAL vào [out] (không qua mảng tạm cho từng gói — 20 Mbps là ~1800 gói mỗi giây):
+    /// NAL nhỏ gửi nguyên, NAL lớn tách FU-A. [lastNal] = NAL cuối của khung → gói cuối mang cờ kết thúc khung.
+    static func appendH264(_ out: inout [UInt8], nal: [UInt8], lastNal: Bool, channel: UInt8,
+                           seq: inout UInt16, ts: UInt32, ssrc: UInt32) {
         guard !nal.isEmpty else { return }
-        if nal.count <= maxPayload {
-            out.append(nal)
-            return
-        }
-        let header = nal[0]
-        let indicator = (header & 0xE0) | 28
-        let type = header & 0x1F
-        var offset = 1
-        var first = true
-        while offset < nal.count {
-            let len = min(maxPayload - 2, nal.count - offset)
-            let last = offset + len >= nal.count
-            var p = [UInt8]()
-            p.reserveCapacity(len + 2)
-            p.append(indicator)
-            p.append((first ? 0x80 : 0) | (last ? 0x40 : 0) | type)
-            p.append(contentsOf: nal[offset..<(offset + len)])
-            out.append(p)
-            offset += len
-            first = false
+        nal.withUnsafeBufferPointer { n in
+            if n.count <= maxPayload {
+                appendHeader(&out, channel: channel, pt: 96, marker: lastNal, seq: seq, ts: ts, ssrc: ssrc, size: n.count)
+                out.append(contentsOf: n)
+                seq &+= 1
+                return
+            }
+            let indicator = (n[0] & 0xE0) | 28
+            let type = n[0] & 0x1F
+            var offset = 1
+            while offset < n.count {
+                let len = min(maxPayload - 2, n.count - offset)
+                let end = offset + len >= n.count
+                appendHeader(&out, channel: channel, pt: 96, marker: lastNal && end, seq: seq, ts: ts, ssrc: ssrc, size: len + 2)
+                out.append(indicator)
+                out.append((offset == 1 ? 0x80 : 0) | (end ? 0x40 : 0) | type)
+                out.append(contentsOf: UnsafeBufferPointer(rebasing: n[offset..<(offset + len)]))
+                seq &+= 1
+                offset += len
+            }
         }
     }
 
@@ -48,7 +50,13 @@ enum RTP {
     /// Thêm 1 gói RTP (kèm khung xen '$') vào [out].
     static func appendInterleaved(_ out: inout [UInt8], channel: UInt8, pt: UInt8, marker: Bool,
                                   seq: UInt16, ts: UInt32, ssrc: UInt32, payload: [UInt8]) {
-        let len = 12 + payload.count
+        appendHeader(&out, channel: channel, pt: pt, marker: marker, seq: seq, ts: ts, ssrc: ssrc, size: payload.count)
+        out.append(contentsOf: payload)
+    }
+
+    private static func appendHeader(_ out: inout [UInt8], channel: UInt8, pt: UInt8, marker: Bool,
+                                     seq: UInt16, ts: UInt32, ssrc: UInt32, size: Int) {
+        let len = 12 + size
         out.append(0x24)
         out.append(channel)
         out.append(UInt8((len >> 8) & 0xFF))
@@ -65,6 +73,5 @@ enum RTP {
         out.append(UInt8((ssrc >> 16) & 0xFF))
         out.append(UInt8((ssrc >> 8) & 0xFF))
         out.append(UInt8(ssrc & 0xFF))
-        out.append(contentsOf: payload)
     }
 }

@@ -401,11 +401,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         t.setEventHandler { [weak self] in self?.aeStep() }
         t.resume()
         aeTimer = t
+        highlight.enabled = true
     }
 
     private func stopAeLoop() {
         aeTimer?.cancel()
         aeTimer = nil
+        highlight.enabled = false
     }
 
     /// Vòng tự chỉnh sáng ƯU TIÊN MÀN TRẬP: giữ màn trập nhanh nhất có thể, chỉnh ISO trước;

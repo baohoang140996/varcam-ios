@@ -33,6 +33,10 @@ final class VisionScanner {
     private var runs: [Double] = []
     /// 4 góc sân tablet đã kẻ (0…1): gần-trái, gần-phải, xa-trái, xa-phải → quét thêm vùng sân XA phóng to (người nhỏ).
     private var court: [Float]? = nil
+    /// Đọc tư thế tay + bóng (chỉ để AI tính điểm, đã tắt từ 17/12). Mặc định KHÔNG: tự chuyển cảnh chỉ cần chân + màu áo,
+    /// mà phần này chạy thêm 1 lần cho cả khung + 1 lần cho mỗi người. Cần lại thì tablet gửi "pose": true.
+    private var poseOn = false
+    func setPose(_ on: Bool) { lock.lock(); poseOn = on; lock.unlock() }
 
     func setCourt(_ c: [Float]?) { lock.lock(); court = (c?.count == 8) ? c : nil; lock.unlock() }
     private func courtHint() -> [Float]? { lock.lock(); defer { lock.unlock() }; return court }
@@ -102,7 +106,8 @@ final class VisionScanner {
     func reply(after: Int) -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
         let now = VisionScanner.nowMs()
-        lastAskMs = now
+        // after rất lớn = tablet/Mac chỉ hỏi giờ để đồng bộ camera → không quét (trước đây mỗi lần hỏi là quét thêm 10 s)
+        if after < 1_000_000_000 { lastAskMs = now }
         var out: [[String: Any]] = []
         for f in frames where f.seq > after {
             let p: [[Double]] = f.people.map { q in
@@ -124,13 +129,14 @@ final class VisionScanner {
     // MARK: - Quét
 
     func scan(_ pb: CVPixelBuffer) throws -> [Person] {
+        lock.lock(); let wantPose = poseOn; lock.unlock()
         let rects = VNDetectHumanRectanglesRequest()
         if #available(iOS 15.0, *) { rects.upperBodyOnly = false }
         let pose = VNDetectHumanBodyPoseRequest()
         let h = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
-        try h.perform([rects, pose])
+        try h.perform(wantPose ? [rects, pose] : [rects])
         let img = YUV(pb)
-        var poses = (pose.results ?? []).compactMap { Joints($0) }
+        var poses = (wantPose ? pose.results ?? [] : []).compactMap { Joints($0) }
         var out: [Person] = []
         var boxes = (rects.results ?? []).map { o -> (Float, Float, Float, Float) in
             let b = o.boundingBox
@@ -167,7 +173,7 @@ final class VisionScanner {
             var j: Joints? = nil
             if let k = poses.firstIndex(where: { $0.inside(b) }) { j = poses.remove(at: k) }
             let bhPx = (b.3 - b.1) * Float(img?.h ?? 1080)
-            if j == nil && bhPx >= 32 {
+            if wantPose && j == nil && bhPx >= 32 {
                 let r = VNDetectHumanBodyPoseRequest()
                 let cx = (b.0 + b.2) / 2, cy = (b.1 + b.3) / 2
                 let half = max((b.2 - b.0) * 0.9, (b.3 - b.1) * 0.65)

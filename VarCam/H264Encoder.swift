@@ -47,6 +47,15 @@ final class H264Encoder {
         lock.unlock()
     }
 
+    // ---- Nghỉ khi không ai xem ----
+    private var hasClients = false
+    private var liveOn = false
+    /// Đã báo bộ tham số (SPS/PPS) của phiên mã hoá hiện tại → tablet hỏi là có ngay.
+    private var formatReady = false
+    /// Có máy đang nối vào (kể cả chưa xem) / đang live trực tiếp. Không có gì → ngừng mã hoá cho mát máy.
+    func setClients(_ on: Bool) { lock.lock(); if on && !hasClients { forceKey = true }; hasClients = on; lock.unlock() }
+    func setLive(_ on: Bool) { lock.lock(); if on && !liveOn { forceKey = true }; liveOn = on; lock.unlock() }
+
     /// Máy nóng: bộ mã hoá ưu tiên tiết kiệm điện (iOS 14+). Đổi thì dựng lại phiên mã hoá.
     var powerSave: Bool {
         get { lock.lock(); defer { lock.unlock() }; return save }
@@ -95,6 +104,12 @@ final class H264Encoder {
         let w = CVPixelBufferGetWidth(img)
         let h = CVPixelBufferGetHeight(img)
         lock.lock()
+        // Không ai xem và không live: chỉ đếm khung, không mã hoá (có người nối vào là chạy lại từ khung khoá)
+        if !hasClients && !liveOn && formatReady && session != nil && !needsRebuild && w == width && h == height {
+            frameCount += 1
+            lock.unlock()
+            return
+        }
         // Bộ mã hoá không theo kịp (4K / 120 khung trên máy yếu) → bỏ khung này thay vì dồn ứ
         // (dồn ứ giữ hết bộ đệm của camera → hình đứng, máy nóng, app treo)
         if inFlight >= 3 && !forceKey {
@@ -113,6 +128,7 @@ final class H264Encoder {
             width = w
             height = h
             needsRebuild = false
+            formatReady = false
             lastKeyPts = .invalid
             lock.unlock()
             if let old { VTCompressionSessionInvalidate(old) }
@@ -223,6 +239,7 @@ final class H264Encoder {
                 let info = RTSPServer.Video(sps: sets[0], pps: sets[1], fps: fps, width: width, height: height)
                 lock.unlock()
                 if changed { onFormat?(info) }
+                lock.lock(); formatReady = true; lock.unlock()
             }
         }
 
