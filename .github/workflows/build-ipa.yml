@@ -58,7 +58,7 @@ jobs:
 
       - name: Dựng app Lite (không ký)
         run: |
-          xcodebuild -project VarCam.xcodeproj -scheme VarCamLite -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error|warning: .*(deployment|IPHONEOS)|BUILD" || true
+          xcodebuild -project VarCam.xcodeproj -scheme VarCamLite -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build             CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error|warning: .*(deployment|IPHONEOS)|BUILD" || true
           test -d build/Build/Products/Release-iphoneos/VarCamLite.app
 
       - name: Kiểm tra iOS tối thiểu
