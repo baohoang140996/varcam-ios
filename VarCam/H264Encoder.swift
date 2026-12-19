@@ -63,12 +63,84 @@ final class H264Encoder {
     }
     private var save = false
 
+    // ---- Tự làm mới bộ mã hoá khi bitrate tụt ----
+    // Đo 19/12 trên iPhone 8 (1080p60, đặt 14 Mbps): sau ~10 phút chạy liền, bộ mã hoá tự giảm dần còn 3,5 Mbps dù vẫn đủ
+    // 60 khung/giây; đổi cảnh không tăng lại, dựng lại bộ mã hoá là về đủ ngay (máy vẫn nóng như cũ).
+    // → cứ 20 giây đo một lần; dưới 65% mức đặt thì dựng phiên mã hoá mới, chuyển ở ngay một khung khoá.
+    private static let rateWindow: Double = 20
+    private static let rateFloor: Double = 0.65
+    private var windowStart: CMTime = .invalid
+    private var windowLast: CMTime = .invalid
+    private var windowBytes = 0
+    /// Chưa tới giờ này (giây, giờ của khung hình) thì không làm mới nữa.
+    private var refreshAfter: Double = 0
+    private var checkRefresh = false
+    private var wantRefresh = false
+
+    private func resetWindow() { windowStart = .invalid; windowLast = .invalid; windowBytes = 0 }
+
+    /// Cộng dung lượng một khung vừa mã hoá xong. Gọi khi đang giữ khoá.
+    private func measure(pts: CMTime, bytes: Int) {
+        let gap = windowLast.isValid ? CMTimeGetSeconds(CMTimeSubtract(pts, windowLast)) : 0
+        // Vừa ngừng mã hoá (không ai xem) hoặc giờ nhảy: đo lại từ đầu
+        if !windowStart.isValid || gap < 0 || gap > 1 {
+            windowStart = pts
+            windowBytes = 0
+        }
+        windowLast = pts
+        windowBytes += bytes
+        let dur = CMTimeGetSeconds(CMTimeSubtract(pts, windowStart))
+        guard dur >= H264Encoder.rateWindow else { return }
+        let rate = Double(windowBytes) * 8 / dur
+        let low = rate < Double(bitrate) * H264Encoder.rateFloor
+        let now = CMTimeGetSeconds(pts)
+        windowStart = pts
+        windowBytes = 0
+        if checkRefresh {
+            // Vừa làm mới mà vẫn thấp: do cảnh đơn giản, không phải lỗi → 10 phút sau mới thử lại
+            checkRefresh = false
+            if low { refreshAfter = now + 600; return }
+        }
+        if low && now >= refreshAfter { wantRefresh = true }
+    }
+
+    /// Dựng phiên mã hoá mới thay phiên đang chạy, không mất khung. Gọi trên hàng đợi hình, KHÔNG giữ khoá.
+    private func refreshSession() {
+        lock.lock()
+        wantRefresh = false
+        let old = session, gen = generation, w = width, h = height
+        let ok = old != nil && !needsRebuild
+        lock.unlock()
+        guard ok, let old, let fresh = makeSession(width: w, height: h) else { return }
+        // Chờ phiên cũ trả hết khung đang dở (chúng cần khoá nên không được giữ khoá ở đây)
+        VTCompressionSessionCompleteFrames(old, untilPresentationTimeStamp: .invalid)
+        lock.lock()
+        // Trong lúc chờ, phiên đã bị huỷ / đổi cấu hình → bỏ phiên mới
+        guard gen == generation, session != nil, !needsRebuild else {
+            lock.unlock()
+            VTCompressionSessionInvalidate(fresh)
+            return
+        }
+        session = fresh
+        forceKey = true
+        checkRefresh = true
+        resetWindow()
+        applyRate(fresh)
+        lock.unlock()
+        VTCompressionSessionInvalidate(old)
+        AppLog.log("mã hoá", "bitrate tụt dưới mức đặt → đã làm mới bộ mã hoá")
+    }
+
     /// Đổi số khung/giây hoặc bitrate (áp dụng từ khung kế tiếp).
     func configure(fps: Int, bitrateMbps: Int) {
         lock.lock()
         if fps != self.fps { needsRebuild = true }
         self.fps = fps
         self.bitrate = bitrateMbps * 1_000_000
+        resetWindow()
+        refreshAfter = 0
+        checkRefresh = false
+        wantRefresh = false
         if let s = session, !needsRebuild { applyRate(s) }
         lock.unlock()
     }
@@ -104,6 +176,10 @@ final class H264Encoder {
         let w = CVPixelBufferGetWidth(img)
         let h = CVPixelBufferGetHeight(img)
         lock.lock()
+        let refresh = wantRefresh && session != nil && !needsRebuild && w == width && h == height
+        lock.unlock()
+        if refresh { refreshSession() }
+        lock.lock()
         // Không ai xem và không live: chỉ đếm khung, không mã hoá (có người nối vào là chạy lại từ khung khoá)
         if !hasClients && !liveOn && formatReady && session != nil && !needsRebuild && w == width && h == height {
             frameCount += 1
@@ -130,6 +206,9 @@ final class H264Encoder {
             needsRebuild = false
             formatReady = false
             lastKeyPts = .invalid
+            resetWindow()
+            wantRefresh = false
+            checkRefresh = false
             lock.unlock()
             if let old { VTCompressionSessionInvalidate(old) }
             let fresh = makeSession(width: w, height: h)
@@ -284,6 +363,7 @@ final class H264Encoder {
         let ts90k = CMTimeConvertScale(pts, timescale: 90_000, method: .default).value
         lock.lock()
         frameCount += 1
+        measure(pts: pts, bytes: total)
         lock.unlock()
         onFrame?(Frame(nals: nals, ts90k: ts90k, key: key))
     }
