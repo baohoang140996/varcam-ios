@@ -63,51 +63,32 @@ final class H264Encoder {
     }
     private var save = false
 
-    // ---- Tự làm mới bộ mã hoá khi bitrate tụt ----
-    // Đo 19/12 trên iPhone 8 (1080p60, đặt 14 Mbps): sau ~10 phút chạy liền, bộ mã hoá tự giảm dần còn 3,5 Mbps dù vẫn đủ
-    // 60 khung/giây; đổi cảnh không tăng lại, dựng lại bộ mã hoá là về đủ ngay (máy vẫn nóng như cũ).
-    // → cứ 20 giây đo một lần; dưới 65% mức đặt thì dựng phiên mã hoá mới, chuyển ở ngay một khung khoá.
-    private static let rateWindow: Double = 20
-    private static let rateFloor: Double = 0.65
-    private var windowStart: CMTime = .invalid
-    private var windowLast: CMTime = .invalid
-    private var windowBytes = 0
-    /// Chưa tới giờ này (giây, giờ của khung hình) thì không làm mới nữa.
-    private var refreshAfter: Double = 0
-    private var checkRefresh = false
-    private var wantRefresh = false
+    // ---- Giữ đúng bitrate đã đặt (xem RateGuard) ----
+    private var rate = RateGuard()
+    /// Cần dựng phiên mã hoá mới ở khung kế tiếp; nil = không.
+    private var wantRefresh: RateGuard.Action?
+    /// Đã bỏ khung vì không ai xem; phiên cũ nghỉ lâu rồi chạy lại thì chip gửi gấp đôi mức đặt.
+    private var idled = false
 
-    private func resetWindow() { windowStart = .invalid; windowLast = .invalid; windowBytes = 0 }
+    private func resetWindow() { rate.restart() }
 
     /// Cộng dung lượng một khung vừa mã hoá xong. Gọi khi đang giữ khoá.
     private func measure(pts: CMTime, bytes: Int) {
-        let gap = windowLast.isValid ? CMTimeGetSeconds(CMTimeSubtract(pts, windowLast)) : 0
-        // Vừa ngừng mã hoá (không ai xem) hoặc giờ nhảy: đo lại từ đầu
-        if !windowStart.isValid || gap < 0 || gap > 1 {
-            windowStart = pts
-            windowBytes = 0
+        let a = rate.add(now: CMTimeGetSeconds(pts), bytes: bytes, target: Double(bitrate))
+        switch a {
+        case .none: break
+        case .refreshLow, .refreshHigh: wantRefresh = a
+        case .rescale:
+            if let s = session, !needsRebuild { applyRate(s) }
+            AppLog.log("mã hoá", String(format: "đang gửi %.1f Mbps, đặt %d → chỉnh mức yêu cầu chip còn %.0f%%", rate.lastRate / 1e6, bitrate / 1_000_000, rate.scale * 100))
         }
-        windowLast = pts
-        windowBytes += bytes
-        let dur = CMTimeGetSeconds(CMTimeSubtract(pts, windowStart))
-        guard dur >= H264Encoder.rateWindow else { return }
-        let rate = Double(windowBytes) * 8 / dur
-        let low = rate < Double(bitrate) * H264Encoder.rateFloor
-        let now = CMTimeGetSeconds(pts)
-        windowStart = pts
-        windowBytes = 0
-        if checkRefresh {
-            // Vừa làm mới mà vẫn thấp: do cảnh đơn giản, không phải lỗi → 10 phút sau mới thử lại
-            checkRefresh = false
-            if low { refreshAfter = now + 600; return }
-        }
-        if low && now >= refreshAfter { wantRefresh = true }
     }
 
     /// Dựng phiên mã hoá mới thay phiên đang chạy, không mất khung. Gọi trên hàng đợi hình, KHÔNG giữ khoá.
     private func refreshSession() {
         lock.lock()
-        wantRefresh = false
+        let why = wantRefresh ?? RateGuard.Action.none
+        wantRefresh = nil
         let old = session, gen = generation, w = width, h = height
         let ok = old != nil && !needsRebuild
         lock.unlock()
@@ -123,12 +104,13 @@ final class H264Encoder {
         }
         session = fresh
         forceKey = true
-        checkRefresh = true
-        resetWindow()
+        rate.restart(after: why)
+        let was = rate.lastRate / 1e6, set = bitrate / 1_000_000
         applyRate(fresh)
         lock.unlock()
         VTCompressionSessionInvalidate(old)
-        AppLog.log("mã hoá", "bitrate tụt dưới mức đặt → đã làm mới bộ mã hoá")
+        AppLog.log("mã hoá", why == .none ? "chạy lại sau khi nghỉ → đã làm mới bộ mã hoá"
+            : String(format: "bitrate %@ (%.1f Mbps, đặt %d) → đã làm mới bộ mã hoá", why == .refreshHigh ? "vượt mức đặt" : "tụt dưới mức đặt", was, set))
     }
 
     /// Đổi số khung/giây hoặc bitrate (áp dụng từ khung kế tiếp).
@@ -138,9 +120,7 @@ final class H264Encoder {
         self.fps = fps
         self.bitrate = bitrateMbps * 1_000_000
         resetWindow()
-        refreshAfter = 0
-        checkRefresh = false
-        wantRefresh = false
+        wantRefresh = nil
         if let s = session, !needsRebuild { applyRate(s) }
         lock.unlock()
     }
@@ -176,13 +156,19 @@ final class H264Encoder {
         let w = CVPixelBufferGetWidth(img)
         let h = CVPixelBufferGetHeight(img)
         lock.lock()
-        let refresh = wantRefresh && session != nil && !needsRebuild && w == width && h == height
+        let watched = hasClients || liveOn
+        if watched, idled {
+            if wantRefresh == nil { wantRefresh = RateGuard.Action.none }
+            idled = false
+        }
+        let refresh = watched && wantRefresh != nil && session != nil && !needsRebuild && w == width && h == height
         lock.unlock()
         if refresh { refreshSession() }
         lock.lock()
         // Không ai xem và không live: chỉ đếm khung, không mã hoá (có người nối vào là chạy lại từ khung khoá)
         if !hasClients && !liveOn && formatReady && session != nil && !needsRebuild && w == width && h == height {
             frameCount += 1
+            idled = true
             lock.unlock()
             return
         }
@@ -207,8 +193,8 @@ final class H264Encoder {
             formatReady = false
             lastKeyPts = .invalid
             resetWindow()
-            wantRefresh = false
-            checkRefresh = false
+            wantRefresh = nil
+            idled = false
             lock.unlock()
             if let old { VTCompressionSessionInvalidate(old) }
             let fresh = makeSession(width: w, height: h)
@@ -279,9 +265,10 @@ final class H264Encoder {
     }
 
     private func applyRate(_ s: VTCompressionSession) {
-        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrate))
+        let ask = Int(Double(bitrate) * rate.scale)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: ask))
         // Trần tức thời 1.5× trong 1 giây để khung khoá không làm nghẽn Wi-Fi
-        let limits = [NSNumber(value: bitrate * 3 / 2 / 8), NSNumber(value: 1)] as CFArray
+        let limits = [NSNumber(value: ask * 3 / 2 / 8), NSNumber(value: 1)] as CFArray
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
     }
 

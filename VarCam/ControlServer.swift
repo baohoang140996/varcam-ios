@@ -16,7 +16,7 @@ final class ControlServer {
     var pinProvider: (() -> String)?
 
     private let queue = DispatchQueue(label: "control.server")
-    private var listener: NWListener?
+    private var listener: PeerListener?
     private var stopped = true
 
     func start() {
@@ -37,6 +37,9 @@ final class ControlServer {
     private func startListener() {
         listener?.cancel()
         listener = nil
+        #if VARCAM_LITE
+        let l = SocketListener(port: ControlServer.port)
+        #else
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         guard let port = NWEndpoint.Port(rawValue: ControlServer.port),
@@ -44,6 +47,7 @@ final class ControlServer {
             retryLater()
             return
         }
+        #endif
         l.newConnectionHandler = { [weak self] c in self?.serve(c) }
         l.stateUpdateHandler = { [weak self, weak l] st in
             guard let self, let l, self.listener === l else { return }
@@ -72,14 +76,14 @@ final class ControlServer {
         let body: Data
     }
 
-    private func serve(_ c: NWConnection) {
+    private func serve(_ c: PeerConnection) {
         c.start(queue: queue)
         receive(c, buffer: Data())
         // Kết nối treo quá 10 s thì đóng
         queue.asyncAfter(deadline: .now() + 10) { c.cancel() }
     }
 
-    private func receive(_ c: NWConnection, buffer: Data) {
+    private func receive(_ c: PeerConnection, buffer: Data) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, done, error in
             guard let self else { return }
             var buf = buffer
@@ -125,7 +129,7 @@ final class ControlServer {
                        body: Data(bytes[start..<(start + len)]))
     }
 
-    private func respond(_ c: NWConnection, _ req: Request) {
+    private func respond(_ c: PeerConnection, _ req: Request) {
         var code = 200
         var json: [String: Any] = [:]
         DispatchQueue.main.sync {

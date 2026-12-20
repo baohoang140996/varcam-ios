@@ -1,6 +1,15 @@
 import Foundation
 import Network
 
+#if VARCAM_LITE
+// iOS 12: socket BSD thay Network.framework (xem VarCamLite/SocketNet.swift)
+typealias PeerListener = SocketListener
+typealias PeerConnection = SocketConnection
+#else
+typealias PeerListener = NWListener
+typealias PeerConnection = NWConnection
+#endif
+
 /// Máy chủ RTSP nhỏ chạy ngay trên iPhone: tablet (app VAR Pickleball) kết nối vào
 /// rtsp://<IP iPhone>:8554/live và nhận hình H.264 + tiếng AAC qua RTP/TCP xen kẽ —
 /// giống hệt cách nó đọc camera Imou. Đồng thời quảng bá Bonjour "_varcam._tcp"
@@ -45,7 +54,7 @@ final class RTSPServer {
     /// Có máy nào đang nối vào không (kể cả chưa bắt đầu xem). Gọi trên [queue].
     var onClients: ((Bool) -> Void)?
 
-    private var listener: NWListener?
+    private var listener: PeerListener?
     private var serviceName = ""
     private var clients: [Int: Client] = [:]
     private var nextClientId = 1
@@ -181,6 +190,7 @@ final class RTSPServer {
     private func startListener() {
         listener?.cancel()
         listener = nil
+        #if !VARCAM_LITE
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
@@ -190,9 +200,14 @@ final class RTSPServer {
         let params = NWParameters(tls: nil, tcp: tcp)
         params.allowLocalEndpointReuse = true
         guard let port = NWEndpoint.Port(rawValue: RTSPServer.port) else { return }
+        #endif
         do {
+            #if VARCAM_LITE
+            let l = SocketListener(port: RTSPServer.port, bonjourType: RTSPServer.serviceType, bonjourName: serviceName)
+            #else
             let l = try NWListener(using: params, on: port)
             l.service = NWListener.Service(name: serviceName.isEmpty ? nil : serviceName, type: RTSPServer.serviceType)
+            #endif
             l.stateUpdateHandler = { [weak self, weak l] st in
                 guard let self, let l, self.listener === l else { return }
                 switch st {
@@ -226,14 +241,19 @@ final class RTSPServer {
         }
     }
 
-    private func accept(_ conn: NWConnection) {
+    private func accept(_ conn: PeerConnection) {
         let id = nextClientId
         nextClientId += 1
+        #if VARCAM_LITE
+        var peer = conn.peer.components(separatedBy: "%").first ?? "?"
+        if peer.hasPrefix("::ffff:") { peer = String(peer.dropFirst(7)) }
+        #else
         var peer = "?"
         if case let .hostPort(host, _) = conn.endpoint {
             peer = "\(host)".components(separatedBy: "%").first ?? "?"
             if peer.hasPrefix("::ffff:") { peer = String(peer.dropFirst(7)) }
         }
+        #endif
         let c = Client(id: id, conn: conn, peer: peer)
         clients[id] = c
         conn.stateUpdateHandler = { [weak self] st in
@@ -379,10 +399,15 @@ final class RTSPServer {
             reply(c, cseq, extra: [session])
             c.playing = false
             c.pendingPlay = nil
-            c.conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+            let finish = NWConnection.SendCompletion.contentProcessed { [weak self] _ in
                 guard let self else { return }
                 self.close(c)
-            })
+            }
+            #if VARCAM_LITE
+            c.conn.send(content: nil, completion: finish)
+            #else
+            c.conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: finish)
+            #endif
 
         case "GET_PARAMETER", "SET_PARAMETER":
             reply(c, cseq, extra: [session])
@@ -474,7 +499,7 @@ final class RTSPServer {
 
     private final class Client {
         let id: Int
-        let conn: NWConnection
+        let conn: PeerConnection
         let peer: String
         var inbox = [UInt8]()
         let session = String(format: "%08X", UInt32.random(in: 1...UInt32.max))
@@ -496,7 +521,7 @@ final class RTSPServer {
         /// Số byte đã đưa cho mạng nhưng chưa gửi xong.
         var pending = 0
 
-        init(id: Int, conn: NWConnection, peer: String) {
+        init(id: Int, conn: PeerConnection, peer: String) {
             self.id = id
             self.conn = conn
             self.peer = peer

@@ -342,12 +342,17 @@ final class AppModel: ObservableObject {
     /// 1 dòng tình trạng (nhật ký mỗi phút + đầu file xuất).
     func statusLine() -> String {
         let v = camera.vision.stats()
+        #if VARCAM_LITE
+        let net = " · " + SocketStats.line
+        #else
+        let net = ""
+        #endif
         return "\(activeSize) \(fps)/\(activeFps) khung/giây \(String(format: "%.1f", mbps)) Mbps · tablet \(watchers.count)" +
             " · pin \(battery >= 0 ? "\(Int(battery * 100))%" : "?")\(charging ? " sạc" : "") · nhiệt \(AppLog.thermalText(thermal))" +
             (settings.coolMode ? " · chế độ ngoài trời" : "") +
             (dimmed ? " · màn hình tắt" : "") + (directLiveMbps.map { " · LIVE trực tiếp \($0) Mbps" } ?? "") + " · RAM \(AppLog.memoryMB()) MB" +
             (v.active ? String(format: " · quét người %.1f lần/giây %.0f ms/lần", v.rate, v.costMs) : "") +
-            (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · Nguồn điện thấp" : "")
+            (ProcessInfo.processInfo.isLowPowerModeEnabled ? " · Nguồn điện thấp" : "") + net
     }
 
     /**
@@ -600,9 +605,9 @@ final class AppModel: ObservableObject {
     }()
     /// Phiên bản + ngày (hiện trên màn hình + gửi tablet để biết iPhone có đang chạy bản mới).
     #if VARCAM_LITE
-    static let build = version + " · 2026-12-18 Lite"
+    static let build = version + " · 2026-12-20 Lite"
     #else
-    static let build = version + " · 2026-12-18"
+    static let build = version + " · 2026-12-20"
     #endif
 
     private func num(_ v: Any?) -> Double? {
