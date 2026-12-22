@@ -7,6 +7,8 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
 
     private let preview = PreviewView()
     private let grid = GridView()
+    /// 2 hàng chọn kiểu lưới trong Cài đặt (chọn hàng này thì bỏ chọn hàng kia).
+    private var gridPickers: [PickRow] = []
     private let statusLabel = PillLabel()
     private let statsLabel = PillLabel()
     private let warnLabel = PillLabel()
@@ -166,6 +168,7 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
         infoLabel.font = .systemFont(ofSize: live ? 11 : 12, weight: .medium)
 
         grid.isHidden = !s.grid
+        grid.style = s.gridKind
         rotateBtn.setOn(s.rotated)
         lockBtn.setOn(m.locked)
         lockBtn.setTitle(m.locked ? "🔒 ĐÃ KHOÁ" : "Khoá nét & sáng", for: .normal)
@@ -357,7 +360,24 @@ final class LiteViewController: UIViewController, UITextFieldDelegate {
             })
         }
         add(SwitchRow("Chèn giờ vào góc phải hình", s.showClock) { [weak self] v in self?.model.update { $0.clock = v } })
-        add(SwitchRow("Lưới căn khung", s.grid) { [weak self] v in self?.model.update { $0.grid = v } })
+        add(hint("Lưới căn vạch sân (chỉ hiện trên màn iPhone)"))
+        // 2 hàng cho vừa màn nhỏ: Tắt 3×3 4×4 6×6 / 8×8 10×10 12×12 Chéo; chọn hàng này thì bỏ chọn hàng kia
+        let opts: [GridStyle?] = [nil] + GridStyle.allCases.map { Optional($0) }
+        let cur = s.grid ? opts.firstIndex(of: s.gridKind) ?? 1 : 0
+        let rows = [Array(opts.prefix(4)), Array(opts.dropFirst(4))]
+        gridPickers = []
+        for (r, row) in rows.enumerated() {
+            let base = r == 0 ? 0 : 4
+            let sel = (base..<base + row.count).contains(cur) ? cur - base : nil
+            let pr = PickRow(row.map { $0?.label ?? "Tắt" }, selected: sel) { [weak self] i in
+                for (k, p) in (self?.gridPickers ?? []).enumerated() where k != r { p.selectedSegmentIndex = UISegmentedControl.noSegment }
+                self?.model.update { st in
+                    if let g = row[i] { st.grid = true; st.gridStyle = g } else { st.grid = false }
+                }
+            }
+            gridPickers.append(pr)
+            add(pr)
+        }
         add(SwitchRow("Xoay hình 180°", s.rotated) { [weak self] v in self?.model.update { $0.rotate180 = v } })
 
         add(sectionLabel("CHẾ ĐỘ NGOÀI TRỜI"))

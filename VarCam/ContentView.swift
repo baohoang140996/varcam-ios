@@ -27,7 +27,7 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(model: model).ignoresSafeArea()
-            if model.settings.grid { GridOverlay().ignoresSafeArea().allowsHitTesting(false) }
+            if model.settings.grid { GridOverlay(style: model.settings.gridKind).ignoresSafeArea().allowsHitTesting(false) }
 
             // Giao diện gọn: chỉ 1 thẻ nhỏ mỗi góc, để thấy gần hết hình
             VStack(spacing: 6) {
@@ -298,22 +298,24 @@ struct ContentView: View {
     }
 }
 
-/// Lưới 3×3 + dấu giữa để căn vạch sân.
+/// Lưới căn vạch sân (kiểu chọn trong Cài đặt) + dấu giữa. Viền tối mờ dưới nét trắng để nhìn rõ cả trên sân nắng.
 struct GridOverlay: View {
+    var style: GridStyle = .thirds
+
     var body: some View {
         GeometryReader { g in
-            Path { p in
+            let path = Path { p in
                 let w = g.size.width, h = g.size.height
-                for i in 1...2 {
-                    let x = w * CGFloat(i) / 3
-                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: h))
-                    let y = h * CGFloat(i) / 3
-                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: w, y: y))
+                for (a, b) in style.segments {
+                    p.move(to: CGPoint(x: a.x * w, y: a.y * h)); p.addLine(to: CGPoint(x: b.x * w, y: b.y * h))
                 }
                 p.move(to: CGPoint(x: w / 2 - 14, y: h / 2)); p.addLine(to: CGPoint(x: w / 2 + 14, y: h / 2))
                 p.move(to: CGPoint(x: w / 2, y: h / 2 - 14)); p.addLine(to: CGPoint(x: w / 2, y: h / 2 + 14))
             }
-            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+            ZStack {
+                path.stroke(Color.black.opacity(style.dense ? 0.2 : 0.3), lineWidth: 2)
+                path.stroke(Color.white.opacity(style.dense ? 0.38 : 0.5), lineWidth: 1)
+            }
         }
     }
 }
@@ -428,9 +430,18 @@ struct SettingsPanel: View {
                     toggle("Chèn giờ vào góc phải hình (như camera Imou)", model.settings.showClock) { v in
                         model.update { $0.clock = v }
                     }
-                    toggle("Lưới căn khung", model.settings.grid) { v in
-                        model.update { $0.grid = v }
+                    Text("Lưới căn vạch sân").font(.system(size: 14)).foregroundColor(.varText)
+                    // 2 hàng cho đủ chỗ chữ: Tắt 3×3 4×4 6×6 / 8×8 10×10 12×12 Chéo
+                    let gridOpts = ["off"] + GridStyle.allCases.map { $0.rawValue }
+                    let gridSel = model.settings.grid ? model.settings.gridKind.rawValue : "off"
+                    ForEach([Array(gridOpts.prefix(4)), Array(gridOpts.dropFirst(4))], id: \.self) { row in
+                        segmented(row, selected: gridSel, label: { GridStyle(rawValue: $0)?.label ?? "Tắt" }) { v in
+                            model.update { s in
+                                if let g = GridStyle(rawValue: v) { s.grid = true; s.gridStyle = g } else { s.grid = false }
+                            }
+                        }
                     }
+                    hint("Chỉ hiện trên màn iPhone, không có trong hình gửi tablet / live. Chéo: 2 đường chéo + chữ thập giữa, hợp khi đặt máy ở góc chéo sân.")
                 }
 
                 section("CHẾ ĐỘ NGOÀI TRỜI") {

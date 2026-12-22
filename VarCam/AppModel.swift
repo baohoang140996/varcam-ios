@@ -630,6 +630,7 @@ final class AppModel: ObservableObject {
             if let c = b["clock"] as? Bool { s.clock = c }
             if let r = b["rotate180"] as? Bool { s.rotate180 = r }
             if let g = b["grid"] as? Bool { s.grid = g }
+            if let g = b["gridStyle"] as? String, let v = GridStyle(rawValue: g) { s.gridStyle = v }
             if let c = b["cool"] as? Bool { s.cool = c }
         }
     }
@@ -698,6 +699,7 @@ final class AppModel: ObservableObject {
             "clock": s.showClock,
             "rotate180": s.rotated,
             "grid": s.grid,
+            "gridStyle": s.gridKind.rawValue,
             "zoom": Double(zoom),
             "maxZoom": Double(camera.maxZoom),
             "locked": locked,

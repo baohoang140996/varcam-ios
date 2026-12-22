@@ -64,8 +64,10 @@ final class ActionButton: UIButton {
     }
 }
 
-/// Lưới 3×3 + dấu giữa để căn vạch sân.
+/// Lưới căn vạch sân (kiểu chọn trong Cài đặt) + dấu giữa.
 final class GridView: UIView {
+    var style: GridStyle = .thirds { didSet { if style != oldValue { setNeedsDisplay() } } }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
@@ -79,15 +81,16 @@ final class GridView: UIView {
     override func draw(_ rect: CGRect) {
         let w = bounds.width, h = bounds.height
         let p = UIBezierPath()
-        for i in 1...2 {
-            let x = w * CGFloat(i) / 3
-            p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: h))
-            let y = h * CGFloat(i) / 3
-            p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: w, y: y))
+        for (a, b) in style.segments {
+            p.move(to: CGPoint(x: a.x * w, y: a.y * h)); p.addLine(to: CGPoint(x: b.x * w, y: b.y * h))
         }
         p.move(to: CGPoint(x: w / 2 - 14, y: h / 2)); p.addLine(to: CGPoint(x: w / 2 + 14, y: h / 2))
         p.move(to: CGPoint(x: w / 2, y: h / 2 - 14)); p.addLine(to: CGPoint(x: w / 2, y: h / 2 + 14))
-        UIColor.white.withAlphaComponent(0.28).setStroke()
+        // Viền tối mờ dưới nét trắng: nhìn rõ cả trên sân nắng
+        UIColor.black.withAlphaComponent(style.dense ? 0.2 : 0.3).setStroke()
+        p.lineWidth = 2
+        p.stroke()
+        UIColor.white.withAlphaComponent(style.dense ? 0.38 : 0.5).setStroke()
         p.lineWidth = 1
         p.stroke()
     }

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import Foundation
 
 /// Ống kính sau của iPhone.
@@ -64,6 +65,47 @@ enum MicMode: String, Codable, CaseIterable {
     }
 }
 
+/// Kiểu lưới căn khung trên màn hình iPhone (chỉ để căn vạch sân, không có trong hình phát đi).
+enum GridStyle: String, Codable, CaseIterable {
+    case thirds, quarters, fine, g8, g10, g12, diagonal
+
+    var label: String {
+        switch self {
+        case .thirds: return "3×3"
+        case .quarters: return "4×4"
+        case .fine: return "6×6"
+        case .g8: return "8×8"
+        case .g10: return "10×10"
+        case .g12: return "12×12"
+        case .diagonal: return "Chéo"
+        }
+    }
+
+    /// Lưới dày (≥ 8 ô): nét mờ hơn cho đỡ rối hình.
+    var dense: Bool { self == .g8 || self == .g10 || self == .g12 }
+
+    /// Các đoạn thẳng cần vẽ, toạ độ 0…1 theo khung hình (dấu + nhỏ ở giữa thì nơi vẽ tự thêm).
+    var segments: [(CGPoint, CGPoint)] {
+        func grid(_ n: Int) -> [(CGPoint, CGPoint)] {
+            (1..<n).flatMap { i -> [(CGPoint, CGPoint)] in
+                let t = CGFloat(i) / CGFloat(n)
+                return [(CGPoint(x: t, y: 0), CGPoint(x: t, y: 1)), (CGPoint(x: 0, y: t), CGPoint(x: 1, y: t))]
+            }
+        }
+        switch self {
+        case .thirds: return grid(3)
+        case .quarters: return grid(4)
+        case .fine: return grid(6)
+        case .g8: return grid(8)
+        case .g10: return grid(10)
+        case .g12: return grid(12)
+        case .diagonal:
+            // 2 đường chéo + đường ngang / dọc qua tâm: căn máy thẳng và cân giữa sân khi đặt góc chéo
+            return [(CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)), (CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1))] + grid(2)
+        }
+    }
+}
+
 enum Resolution: String, Codable, CaseIterable {
     case p720, p1080, p2160
 
@@ -101,6 +143,9 @@ struct StreamSettings: Codable, Equatable {
     var fastShutter: Bool = true
     /// Lưới căn khung trên màn hình iPhone (không có trong hình phát đi).
     var grid: Bool = true
+    /// Kiểu lưới (để trống = 3×3).
+    var gridStyle: GridStyle? = nil
+    var gridKind: GridStyle { gridStyle ?? .thirds }
     /// Chèn giờ HH:mm:ss vào góc trên bên phải của hình (để trống = bật).
     var clock: Bool? = nil
 
